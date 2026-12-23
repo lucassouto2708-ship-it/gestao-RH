@@ -4,6 +4,8 @@ import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, pape
 const app = $('#app'), dlg = $('#dlg');
 let me = {}, view = 0;
 const NAV = [['', 'Início'], ['contratacoes', 'Contratações'], ['vagas', 'Vagas'], ['comunicados', 'Comunicados'], ['colaboradores', 'Colaboradores'], ['aniversarios', 'Aniversários'], ['modelos', 'Modelos de contrato'], ['ajustes', 'Ajustes']];
+// Administrador geral (me.admin): vê todas as empresas clientes e entra em uma por vez (me.companyId).
+const enter = async id => { await api('POST', '/companies/enter', { id }); me = await api('GET', '/me'); };
 const base = () => me.linkBase || location.origin;
 const first = n => n.split(' ')[0];
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
@@ -54,6 +56,21 @@ const bdayMsg = e => `Feliz aniversário, ${first(e.name)}! ${me.company.razao ?
 const bdayItem = b => { const [, m, d] = b.date.split('-'); return html`<li><div class="day ${b.days === 0 ? 'now' : ''}"><i>${MONTHS[m - 1].slice(0, 3)}</i><b>${+d}</b></div><div class="grow"><strong>${b.e.name}</strong><small>${b.years} anos${b.e.department ? ', ' + b.e.department : ''}. ${b.days === 0 ? 'É hoje!' : b.days === 1 ? 'Amanhã' : `Em ${b.days} dias`}</small></div>${b.days === 0 ? waBtn(b.e.phone, bdayMsg(b.e), 'Dar parabéns') : ''}</li>`; };
 
 const pages = {
+  async clientes() {
+    const l = await api('GET', '/companies'), sum = k => l.reduce((s, c) => s + c[k], 0);
+    return [html`<div class="top"><h1>Empresas clientes</h1><button class="btn pri" id="nc">Nova empresa</button></div>
+      <div class="tally"><div><b>${l.filter(c => c.active).length}</b><span>empresas ativas</span></div><div><b>${sum('employees')}</b><span>colaboradores</span></div><div><b>${sum('vacancies')}</b><span>vagas a preencher</span></div><div><b>${sum('admissions')}</b><span>contratações em andamento</span></div></div>
+      <div class="filters"><input id="q" type="search" placeholder="Buscar por nome ou CNPJ" aria-label="Buscar empresa"></div><section class="card scroll" id="out"></section>`, () => {
+      const draw = () => {
+        const t = $('#q').value.toLowerCase(), f = l.filter(c => `${c.razao} ${c.cnpj}`.toLowerCase().includes(t));
+        $('#out').innerHTML = String(f.length ? html`<table><thead><tr><th>Empresa</th><th class="num">Colaboradores</th><th class="num">Vagas</th><th class="num">Contratações</th><th>Situação</th><th></th></tr></thead><tbody>${f.map(c => html`<tr><td><button class="link" data-in="${c.id}">${c.razao}</button><small>${c.cnpj}</small></td><td class="num">${c.employees}</td><td class="num">${c.vacancies}</td><td class="num">${c.admissions}</td><td><span class="tag ${c.active ? 'ok' : 'off'}">${c.active ? 'Ativa' : 'Suspensa'}</span></td><td><button class="btn sm" data-sus="${c.id}">${c.active ? 'Suspender' : 'Reativar'}</button></td></tr>`)}</tbody></table>` : empty(l.length ? 'Nenhuma empresa encontrada.' : 'Cadastre sua primeira empresa cliente.'));
+        $$('[data-in]').forEach(b => b.onclick = async () => { await enter(+b.dataset.in); location.hash = '#/'; });
+        $$('[data-sus]').forEach(b => b.onclick = () => { const c = l.find(x => x.id === +b.dataset.sus); confirmBox(c.active ? 'Suspender empresa' : 'Reativar empresa', c.active ? `A equipe de ${c.razao} não conseguirá entrar. Os dados ficam guardados.` : `A equipe de ${c.razao} volta a ter acesso.`, c.active ? 'Suspender' : 'Reativar', async () => { await api('PUT', '/companies/' + c.id, { active: !c.active }); reload('Empresa atualizada'); }); });
+      };
+      draw(); $('#q').oninput = draw;
+      $('#nc').onclick = () => modal('Nova empresa', html`<fieldset><legend>Empresa</legend><div class="grid">${[{ k: 'razao', label: 'Razão social', wide: true }, { k: 'cnpj', label: 'CNPJ', type: 'cnpj' }].map(f => field(f))}</div></fieldset><fieldset><legend>Primeiro acesso do cliente</legend><div class="grid">${[{ k: 'name', label: 'Nome do responsável' }, { k: 'email', label: 'E-mail', type: 'email' }, { k: 'password', label: 'Senha provisória', type: 'password', ac: 'new-password', hint: 'Mínimo de 10 caracteres' }].map(f => field(f))}</div></fieldset><p class="mute">Esta pessoa verá somente os dados da própria empresa.</p>`, { ok: 'Cadastrar empresa', onOk: async b => { await api('POST', '/companies', b); reload('Empresa cadastrada'); } });
+    }];
+  },
   async ''() {
     const [emp, vac, adm, ann] = await Promise.all(['/employees', '/vacancies', '/admissions', '/announcements'].map(p => api('GET', p)));
     const act = emp.filter(e => e.status === 'Ativo'), openV = vac.filter(v => v.remaining > 0 && v.status === 'Aberta'), openA = adm.filter(a => !['efetivado', 'cancelado'].includes(a.status));
@@ -290,14 +307,17 @@ function auth(code) {
 async function route() {
   const my = ++view, [name = '', ...args] = location.hash.replace(/^#\/?/, '').split('/');
   if (!me.user) return auth(name === 'instalar' ? args[0] : '');
-  const page = Object.hasOwn(pages, name) ? name : '';
+  let page = Object.hasOwn(pages, name) ? name : '';
+  if (page === 'clientes' && !me.admin) page = '';
+  if (me.admin && !me.companyId) page = 'clientes';
   try {
     const r = await pages[page](...args); if (my !== view) return;
     const [body, after] = Array.isArray(r) ? r : [r];
-    document.title = `${NAV.find(n => n[0] === page)[1]} - Gestão de RH`;
+    document.title = `${NAV.find(n => n[0] === page)?.[1] || 'Empresas clientes'} - Gestão de RH`;
     const same = app.dataset.at === location.hash; app.dataset.at = location.hash;
-    app.innerHTML = String(html`<div class="shell"><aside class="side"><div class="brand">${me.company.razao || 'Gestão de RH'}</div><nav aria-label="Principal">${NAV.map(([k, l]) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${l}</a>`)}</nav><div class="who"><div>${me.user.name}</div><button id="out-btn">Sair</button></div></aside><main class="page">${body}</main></div>`);
-    $('#out-btn').onclick = async () => { await api('POST', '/logout', {}); me = await api('GET', '/me'); route(); };
+    app.innerHTML = String(html`<div class="shell"><aside class="side">${me.admin ? html`<div class="admin"><a href="#/clientes" ${page === 'clientes' ? raw('aria-current="page"') : ''}>Empresas clientes</a>${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}<nav aria-label="Principal">${(me.admin && !me.companyId ? [] : NAV).map(([k, l]) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${l}</a>`)}</nav><div class="who"><div>${me.user.name}</div><button id="out-btn">Sair</button></div></aside><main class="page">${body}</main></div>`);
+    $('#out-btn').onclick = async () => { try { await api('POST', '/logout', {}); me = await api('GET', '/me'); route(); } catch (e) { toast(e.message); } };
+    if ($('#sw')) $('#sw').onchange = async e => { await enter(+e.target.value); if (/^#\/?$/.test(location.hash)) route(); else location.hash = '#/'; };
     after?.(); if (!same) scrollTo(0, 0);
   } catch (e) {
     if (my !== view) return;
@@ -307,3 +327,4 @@ async function route() {
 }
 addEventListener('hashchange', () => { if (dlg.open) dlg.close(); route(); });
 me = await api('GET', '/me'); route();
+export const refresh = async () => { me = await api('GET', '/me'); };

@@ -1,0 +1,121 @@
+// Demonstração: responde às chamadas /api no próprio navegador, com dados fictícios em memória.
+import * as S from './shared.js';
+const T = S.today(), iso = (d, y) => { const x = S.addDays(T, d); return y ? (y + x.slice(4)).replace(/^(\d{4})-02-29$/, '$1-02-28') : x; };
+const now = () => new Date().toISOString(), tok = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+const fail = (error, status = 400, fields) => { throw { status, error, fields }; };
+let seq = 100; const nid = () => ++seq;
+const body = tipo => `# Contrato ${tipo}\n\n**EMPRESA:** {{empresa_razao}}, CNPJ {{empresa_cnpj}}, com sede em {{empresa_endereco}}, representada por {{empresa_representante}}.\n\n**${tipo.includes('serviços') ? 'CONTRATADA:** {{razao_social}}, CNPJ {{cnpj}}, representada por {{nome}}' : 'EMPREGADO(A):** {{nome}}, {{nacionalidade}}, RG {{rg}} {{rg_orgao}}'}, CPF {{cpf}}, residente em {{endereco_completo}}.\n\n## 1. Função\nSerá exercida a função de {{cargo}}, com início em {{data_inicio}}.\n\n${tipo.includes('experiência') ? '## 2. Prazo\nO contrato vigora por {{dias_experiencia}} dias, até {{fim_experiencia}}, e pode ser prorrogado uma vez, limitado o total a 90 dias.' : '## 2. Prazo\nO contrato vigora por prazo indeterminado.'}\n\n## 3. Valor\nO valor mensal é de {{salario}} ({{salario_extenso}}).\n\n## 4. Jornada e local\nJornada: {{jornada}}. Local: {{local_trabalho}}.\n\n{{empresa_cidade}}, {{data_hoje}}.`;
+const PERSON = { nome: 'Marina Costa', cpf: '529.982.247-25', nascimento: '1996-08-14', rg: '12.345.678-9', rg_orgao: 'SSP/SP', estado_civil: 'Solteiro(a)', nacionalidade: 'Brasileira', nome_mae: 'Lúcia Costa', email: 'marina@exemplo.com', telefone: '(11) 90000-0000', cep: '01001-000', logradouro: 'Rua Modelo', numero: '120', complemento: 'Apto 31', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', razao_social: 'Marina Costa Serviços Ltda', cnpj: '11.222.333/0001-81' };
+
+function mkCompany(razao, cnpj, cidade, person, people, vacs) {
+  const c = { id: nid(), active: true, company: { razao, cnpj, cidade, endereco: `Av. Principal, 500, Centro, ${cidade}`, representante: person, representante_cpf: '111.444.777-35' }, users: [{ id: nid(), name: person, email: 'rh@exemplo.com' }], emp: [], vac: [], adm: [], ann: [] };
+  c.tpl = [['CLT com experiência', 'CLT', 'individual de trabalho por experiência'], ['CLT por prazo indeterminado', 'CLT', 'individual de trabalho'], ['Prestação de serviços (PJ)', 'PJ', 'de prestação de serviços']].map(([name, contract_type, t]) => ({ id: nid(), name, contract_type, body: body(t) }));
+  c.emp = people.map(([name, department, role, bd, salary], i) => { const birth_date = iso(bd, 1985 + i * 2), email = `pessoa${i + 1}@exemplo.com`, phone = '(11) 90000-0000'; return { id: nid(), name, email, phone, birth_date, cpf: '', department, role, contract_type: 'CLT', salary, hired_at: iso(bd + 11, 2019 + i % 6), status: 'Ativo', left_at: null, data: { nome: name, email, telefone: phone, nascimento: birth_date } }; });
+  c.vac = vacs.map(([title, department, quantity, priority, op, dl, salary]) => ({ id: nid(), title, department, quantity, priority, contract_type: 'CLT', reason: 'Aumento de quadro', salary, opened_at: iso(op), deadline: dl == null ? null : iso(dl), status: 'Aberta', notes: '' }));
+  return c;
+}
+const DB = [
+  mkCompany('Padaria Trigo Bom Ltda', '11.222.333/0001-81', 'São Paulo/SP', 'Sônia Ribeiro', [['Carla Nunes', 'Atendimento', 'Atendente', 0, 2100], ['Diego Rocha', 'Produção', 'Padeiro', 4, 3200], ['Elisa Prado', 'Produção', 'Confeiteira', 12, 3400], ['Fábio Teles', 'Administrativo', 'Assistente', 90, 2600], ['Gabriela Moura', 'Atendimento', 'Gerente de loja', 200, 4800], ['Hugo Lins', 'Produção', 'Auxiliar', 27, 1950]], [['Padeiro(a)', 'Produção', 2, 'Alta', -40, -3, 3200], ['Atendente', 'Atendimento', 3, 'Média', -12, 30, 2100], ['Assistente financeiro', 'Administrativo', 1, 'Baixa', -5, null, 2800]]),
+  mkCompany('Clínica Vida Leve S/S', '12.ABC.345/01DE-35', 'Campinas/SP', 'Paulo Freitas', [['Ivo Martins', 'Recepção', 'Recepcionista', 2, 2300], ['Júlia Porto', 'Enfermagem', 'Enfermeira', 45, 5200], ['Kátia Souza', 'Enfermagem', 'Técnica', 19, 3100]], [['Técnico(a) de enfermagem', 'Enfermagem', 2, 'Alta', -20, 10, 3100]]),
+  mkCompany('Transportes Rota Sul Ltda', '11.222.333/0001-81', 'Curitiba/PR', 'Lia Borges', [['Leandro Dias', 'Operação', 'Motorista', 8, 3600], ['Mônica Reis', 'Operação', 'Coordenadora', 120, 5400]], [['Motorista categoria E', 'Operação', 4, 'Alta', -33, 5, 3600]]),
+];
+let role = 'admin', active = null;
+const cur = () => DB.find(c => c.id === (role === 'client' ? DB[0].id : active)) || fail('Abra uma empresa', 409);
+const find = (l, id) => l.find(x => x.id === +id) || fail('Não encontrado', 404);
+const vacOut = (c, v) => { const on = c.adm.filter(a => a.vacancy_id === v.id), filled = on.filter(a => a.status === 'efetivado').length; return { ...v, filled, in_progress: on.filter(a => !['efetivado', 'cancelado'].includes(a.status)).length, remaining: ['Aberta', 'Pausada'].includes(v.status) ? Math.max(0, v.quantity - filled) : 0, days_open: Math.max(0, S.daysBetween(v.opened_at, T)), overdue: v.status === 'Aberta' && !!v.deadline && v.deadline < T }; };
+const num = (v, l) => { if (v == null || v === '') return null; const n = S.parseMoney(v); return n ?? fail(`Valor inválido: ${l}`); };
+const need = (v, l) => String(v ?? '').trim() || fail(`Preencha: ${l}`);
+const person = (d, type, o) => { const r = S.cleanPerson(d, type, o); if (Object.keys(r.errors).length) fail('Confira os campos destacados', 400, r.errors); return r.data; };
+const expires = d => new Date(Date.now() + (+d || 7) * 864e5).toISOString();
+function job(c, b) {
+  const t = find(c.tpl, b.template_id), trial = /(dias|fim)_experiencia/.test(t.body);
+  if (trial && !(+b.trial_days >= 1 && +b.trial_days <= 90)) fail('Dias de experiência: informe um número de 1 a 90');
+  return { template_id: t.id, vacancy_id: +b.vacancy_id || null, job: { role: need(b.role, 'cargo'), department: b.department || '', salary: num(b.salary, 'salário'), start_date: need(b.start_date, 'data de início'), contract_type: t.contract_type, workload: b.workload || '', workplace: b.workplace || '', trial_days: trial ? +b.trial_days : null } };
+}
+function build(c, a, d) { if (d) Object.assign(a, { data: d, name: d.nome, email: d.email, phone: d.telefone }); const r = S.fillTemplate(find(c.tpl, a.template_id).body, S.contractVars(a.data, a.job, c.company)); Object.assign(a, { contract: r.text, missing: r.missing, contract_hash: tok() + tok(), signature: null, status: 'aguardando_assinatura' }); }
+function admit(c, b) {
+  const j = job(c, b), manual = b.origin === 'manual', d = manual ? person(b.data, j.job.contract_type, { minimal: true }) : null;
+  const a = { id: nid(), token: tok(), origin: b.origin, status: 'aguardando_dados', name: manual ? d.nome : need(b.name, 'nome da pessoa'), email: b.email || '', phone: S.MASKS.phone(b.phone), ...j, data: {}, contract: null, missing: [], signature: null, expired: false, expires_at: expires(b.days), employee_id: null };
+  c.adm.unshift(a); if (manual) build(c, a, d); return a;
+}
+function announce(c, b, author) {
+  const title = need(b.title, 'título'), text = need(b.body, 'mensagem'), to = c.emp.filter(e => e.status === 'Ativo' && (b.mode === 'all' || (b.mode === 'departments' ? b.departments.includes(e.department) : b.employees.map(Number).includes(e.id))));
+  if (!to.length) fail('Nenhum colaborador ativo nessa seleção');
+  const a = { id: nid(), title, body: text, author, audience: b.mode === 'all' ? 'Todos' : b.mode === 'departments' ? b.departments.join(', ') : 'Pessoas escolhidas', created_at: now(), recipients: to.map(e => ({ token: tok(), name: e.name, email: e.email, phone: e.phone, department: e.department, email_status: 'pendente', read_at: null, confirmed_at: null })) };
+  c.ann.unshift(a); return a;
+}
+const saveEmp = (c, b, e) => { const type = b.contract_type || 'CLT', d = person(b.data, type, { minimal: true, needCpf: false }), status = b.status || 'Ativo'; if (status === 'Ativo' && d.cpf && c.emp.some(x => x !== e && x.cpf === d.cpf && x.status === 'Ativo')) fail('Já existe um colaborador ativo com esse CPF', 409, { cpf: 'CPF já cadastrado' }); const n = { name: d.nome, email: d.email, phone: d.telefone, birth_date: d.nascimento || null, cpf: d.cpf, department: b.department || '', role: b.role || '', contract_type: type, salary: num(b.salary, 'salário'), hired_at: b.hired_at || null, status, left_at: status === 'Ativo' ? null : b.left_at || T, data: { ...e?.data, ...d } }; if (e) Object.assign(e, n); else c.emp.push(e = { id: nid(), ...n }); return e; };
+// exemplos já em andamento
+for (const c of DB) { const v = c.vac[0]; admit(c, { origin: 'link', name: 'Marina Costa', email: 'marina@exemplo.com', phone: '11900000000', template_id: c.tpl[0].id, vacancy_id: v.id, role: v.title, department: v.department, salary: v.salary, start_date: iso(12), trial_days: 45, workload: 'Segunda a sexta, das 8h às 17h48', workplace: 'Sede da empresa' }); }
+{ const a = announce(DB[0], { title: 'Novo horário de funcionamento', body: 'Pessoal,\n\nA partir da próxima semana, a loja abre às **6h30**. Confiram a nova escala com a gerência.', mode: 'all' }, 'Sônia Ribeiro'); a.recipients.slice(0, 3).forEach(r => r.read_at = r.confirmed_at = now()); a.recipients[3].read_at = now(); }
+
+const byToken = (k, t) => { for (const c of DB) { const x = k === 'adm' ? c.adm.find(a => a.token === t) : c.ann.flatMap(a => a.recipients.map(r => ({ a, r }))).find(o => o.r.token === t); if (x) return { c, x }; } fail('Este link não é válido', 404); };
+const pubAdm = (c, a) => a.status === 'cancelado' ? fail('Este link não é válido. Peça um novo ao RH.', 404) : { company: c.company.razao, status: a.status, name: a.name, job: a.job, contract: a.contract, contract_hash: a.contract_hash, data: { nome: a.name, email: a.email, telefone: a.phone, ...a.data }, signature: a.signature };
+const R = [
+  ['GET', '/me', () => { const c = role === 'client' ? DB[0] : DB.find(x => x.id === active); return { user: role === 'admin' ? { id: 1, name: 'Você (administrador)' } : c.users[0], admin: role === 'admin', companyId: c?.id || null, companies: role === 'admin' ? DB.map(x => ({ id: x.id, razao: x.company.razao })) : [], company: c?.company || {}, mail: false, linkBase: 'https://rh.exemplo.com.br' }; }],
+  ['POST', '/logout', () => fail('A saída não faz parte da demonstração')],
+  ['GET', '/companies', () => DB.map(c => ({ id: c.id, active: c.active, razao: c.company.razao, cnpj: c.company.cnpj, employees: c.emp.filter(e => e.status === 'Ativo').length, vacancies: c.vac.reduce((s, v) => s + vacOut(c, v).remaining, 0), admissions: c.adm.filter(a => !['efetivado', 'cancelado'].includes(a.status)).length }))],
+  ['POST', '/companies/enter', b => { active = b.id; return {}; }],
+  ['PUT', '/companies/:', (b, id) => { find(DB, id).active = b.active; return {}; }],
+  ['POST', '/companies', b => { need(b.razao, 'razão social'); if (!S.validCNPJ(b.cnpj)) fail('CNPJ inválido', 400, { cnpj: 'CNPJ inválido' }); need(b.name, 'nome do responsável'); need(b.email, 'e-mail'); if (b.password.length < 10) fail('A senha precisa ter pelo menos 10 caracteres'); const c = mkCompany(b.razao, b.cnpj, '', b.name, [], []); c.company.endereco = ''; c.company.representante_cpf = ''; c.users[0].email = b.email; DB.push(c); return {}; }],
+  ['GET', '/users', () => cur().users], ['POST', '/users', b => { need(b.name, 'nome'); need(b.email, 'e-mail'); if (b.password.length < 10) fail('A senha precisa ter pelo menos 10 caracteres'); cur().users.push({ id: nid(), name: b.name, email: b.email }); return {}; }],
+  ['DELETE', '/users/:', (b, id) => { const c = cur(); c.users = c.users.filter(u => u.id !== +id); return {}; }], ['POST', '/password', () => fail('A troca de senha não faz parte da demonstração')],
+  ['PUT', '/company', b => { need(b.razao, 'razão social'); if (b.cnpj && !S.validCNPJ(b.cnpj)) fail('CNPJ inválido'); return cur().company = b; }],
+  ['GET', '/vacancies', () => { const c = cur(); return c.vac.map(v => vacOut(c, v)); }],
+  ['POST', '/vacancies', b => { need(b.title, 'cargo'); cur().vac.unshift({ ...b, id: nid(), quantity: +b.quantity || 1, salary: num(b.salary, 'salário') }); return {}; }],
+  ['PUT', '/vacancies/:', (b, id) => { need(b.title, 'cargo'); Object.assign(find(cur().vac, id), b, { quantity: +b.quantity || 1, salary: num(b.salary, 'salário') }); return {}; }],
+  ['DELETE', '/vacancies/:', (b, id) => { const c = cur(); if (c.adm.some(a => a.vacancy_id === +id)) fail('Esta vaga tem contratações ligadas a ela. Mude a situação para Cancelada.', 409); c.vac = c.vac.filter(v => v.id !== +id); return {}; }],
+  ['GET', '/employees', () => cur().emp.slice().sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))], ['POST', '/employees', b => ({ id: saveEmp(cur(), b).id })], ['PUT', '/employees/:', (b, id) => { const c = cur(); saveEmp(c, b, find(c.emp, id)); return {}; }],
+  ['POST', '/employees/import', b => { const c = cur(), errors = []; let ok = 0; b.rows.forEach((r, i) => { try { saveEmp(c, r); ok++; } catch (e) { errors.push(`Linha ${i + 2}: ${Object.values(e.fields || {}).join(', ') || e.error}`); } }); return { ok, errors }; }],
+  ['GET', '/templates', () => cur().tpl], ['POST', '/templates', b => { need(b.name, 'nome do modelo'); need(b.body, 'texto do contrato'); cur().tpl.push({ id: nid(), ...b }); return {}; }], ['PUT', '/templates/:', (b, id) => { Object.assign(find(cur().tpl, id), b); return {}; }],
+  ['DELETE', '/templates/:', (b, id) => { const c = cur(); if (c.adm.some(a => a.template_id === +id && !['efetivado', 'cancelado'].includes(a.status))) fail('Há contratações em andamento usando este modelo', 409); c.tpl = c.tpl.filter(t => t.id !== +id); return {}; }],
+  ['GET', '/admissions', () => cur().adm], ['GET', '/admissions/:', (b, id) => find(cur().adm, id)], ['POST', '/admissions', b => ({ id: admit(cur(), b).id })],
+  ['PUT', '/admissions/:', (b, id) => { const c = cur(), a = find(c.adm, id), j = job(c, b), d = b.data ? person(b.data, j.job.contract_type, { minimal: true }) : null; Object.assign(a, j); if (d || a.contract) build(c, a, d); return {}; }],
+  ['POST', '/admissions/:/finish', (b, id) => { const c = cur(), a = find(c.adm, id); if (a.status !== 'assinado' && !b.paper) fail('Confirme que o contrato foi assinado em papel', 409); a.employee_id = saveEmp(c, { ...a.job, hired_at: a.job.start_date, data: a.data }).id; a.status = 'efetivado'; const v = c.vac.find(x => x.id === a.vacancy_id); if (v && vacOut(c, v).filled >= v.quantity) v.status = 'Preenchida'; return {}; }],
+  ['POST', '/admissions/:/reopen', (b, id) => { Object.assign(find(cur().adm, id), { status: 'aguardando_dados', contract: null, signature: null, missing: [], token: tok(), expires_at: expires() }); return {}; }],
+  ['POST', '/admissions/:/cancel', (b, id) => { find(cur().adm, id).status = 'cancelado'; return {}; }],
+  ['GET', '/announcements', () => cur().ann.map(a => ({ ...a, total: a.recipients.length, opened: a.recipients.filter(r => r.read_at).length, confirmed: a.recipients.filter(r => r.confirmed_at).length }))],
+  ['GET', '/announcements/:', (b, id) => find(cur().ann, id)], ['POST', '/announcements', b => ({ id: announce(cur(), b, role === 'admin' ? 'Administrador' : DB[0].users[0].name).id })], ['DELETE', '/announcements/:', (b, id) => { const c = cur(); c.ann = c.ann.filter(a => a.id !== +id); return {}; }],
+  ['GET', '/public/admission/:', (b, t) => { const { c, x } = byToken('adm', t); return pubAdm(c, x); }],
+  ['POST', '/public/admission/:', (b, t) => { const { c, x } = byToken('adm', t); if (!b.consent) fail('Confirme a ciência sobre o uso dos seus dados'); build(c, x, person(b.data, x.job.contract_type)); return pubAdm(c, x); }],
+  ['POST', '/public/admission/:/sign', (b, t) => { const { c, x } = byToken('adm', t); if (!b.agree) fail('Marque que leu e concorda com o contrato'); if (!S.sameName(b.name, x.data.nome)) fail('Digite seu nome completo igual ao do contrato', 400, { sign_name: 'O nome não confere' }); x.signature = { name: b.name, cpf: x.data.cpf, at: now() }; x.status = 'assinado'; return pubAdm(c, x); }],
+  ['GET', '/public/announcement/:', (b, t) => { const { c, x: { a, r } } = byToken('ann', t); r.read_at ??= now(); return { company: c.company.razao, title: a.title, body: a.body, created_at: a.created_at, name: r.name, confirmed_at: r.confirmed_at }; }],
+  ['POST', '/public/announcement/:', (b, t) => { byToken('ann', t).x.r.confirmed_at = now(); return {}; }],
+].map(([m, p, f]) => ({ m, f, re: new RegExp('^/api' + p.replace(/:/g, '([\\w-]+)') + '$') }));
+const real = window.fetch.bind(window);
+window.fetch = async (u, o = {}) => {
+  if (typeof u !== 'string' || !u.startsWith('/api/')) return real(u, o);
+  let status = 200, out;
+  try { const r = R.find(x => x.m === (o.method || 'GET') && x.re.test(u)); if (!r) fail('Isto não faz parte da demonstração', 404); out = r.f(o.body ? JSON.parse(o.body) : {}, ...r.re.exec(u).slice(1)); }
+  catch (e) { if (!e.error) console.error(e); status = e.status || 500; out = { error: e.error || 'Erro na demonstração', fields: e.fields }; }
+  return new Response(JSON.stringify(out), { status, headers: { 'Content-Type': 'application/json' } });
+};
+
+const { $, html, toast } = await import('./ui.js'), { mount } = await import('./public.js');
+window.print = () => toast('A impressão funciona na versão instalada');
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[href]'); if (!a) return; const h = a.getAttribute('href');
+  if (h.startsWith('https://wa.me/')) { e.preventDefault(); toast('Mensagem que iria pelo WhatsApp: ' + new URL(h).searchParams.get('text')); }
+  else if (h.startsWith('/api/')) { e.preventDefault(); toast('O arquivo é baixado na versão instalada'); }
+}, true);
+const redraw = () => dispatchEvent(new HashChangeEvent('hashchange'));
+// O link do candidato ou colaborador abre em uma tela de celular sobre o sistema.
+function phone(kind) {
+  const [, page, id] = location.hash.split('/'), c = role === 'client' ? DB[0] : DB.find(x => x.id === active) || DB[0];
+  const open = c.adm.filter(a => a.status !== 'cancelado');
+  const token = kind === 'admissao' ? ((page === 'contratacoes' && open.find(a => a.id === +id)) || open.find(a => a.status !== 'efetivado') || open[0])?.token : (c.ann.find(a => page === 'comunicados' && a.id === +id) || c.ann[0])?.recipients.find((r, i, l) => !r.confirmed_at || i === l.length - 1).token;
+  if (!token) return toast(kind === 'admissao' ? 'Crie uma contratação primeiro' : 'Crie um comunicado primeiro');
+  const d = document.createElement('div'); d.className = 'phone public'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Tela do celular');
+  d.innerHTML = String(html`<div class="bar">${kind === 'admissao' ? html`<button class="btn" id="fill">Preencher com exemplo</button>` : ''}<button class="btn pri" id="cl">Voltar ao sistema</button></div><div class="in"><main></main></div>`);
+  document.body.append(d); mount($('main', d), kind, token); $('#cl', d).focus();
+  $('#cl', d).onclick = () => { d.remove(); redraw(); };
+  if ($('#fill', d)) $('#fill', d).onclick = () => { const f = $('form', d); if (!f) return; for (const i of f.elements) { if (i.type === 'checkbox') i.checked = true; else if (i.name === 'sign_name') i.value = c.adm.find(a => a.token === token).data.nome; else if (i.name && !i.value && PERSON[i.name]) i.value = PERSON[i.name]; } $('button.pri:not([type=button])', f).scrollIntoView({ block: 'center' }); };
+}
+const bar = () => {
+  $('#who').innerHTML = String(html`${[['admin', 'Você, administrador'], ['client', `Cliente: ${DB[0].company.razao}`]].map(([k, l]) => html`<button class="btn" data-r="${k}" aria-pressed="${k === role}">${l}</button>`)}<button class="btn" data-p="admissao">Candidato</button><button class="btn" data-p="comunicado">Colaborador</button>`);
+  document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; active = null; bar(); boot(); });
+  document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => phone(b.dataset.p));
+};
+const app = await import('./app.js');
+const boot = async () => { await app.refresh(); location.hash = '#/'; redraw(); };
+bar();

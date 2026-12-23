@@ -1,7 +1,7 @@
 import { sectionsFor, cleanPerson, money, renderText } from './shared.js';
-import { html, raw, $, api, field, values, showErrors, errorBox, paper, fmtDate, dateTime } from './ui.js';
-const [, kind, token] = location.pathname.split('/');
-const app = $('#app');
+import { html, raw, $ as find, api, field, values, showErrors, errorBox, paper, fmtDate, dateTime } from './ui.js';
+let app, token, url;
+const $ = (s, r = app) => find(s, r);
 const show = h => { app.innerHTML = String(h); scrollTo(0, 0); };
 const head = c => c ? html`<div class="co noprint">${c}</div>` : '';
 const fail = e => show(html`<div class="card"><h1>Não foi possível abrir</h1><p>${e.message}</p></div>`);
@@ -10,7 +10,6 @@ async function busy(form, fn) {
   try { await fn(); } catch (e) { showErrors(form, e); } finally { b.disabled = false; }
 }
 
-const url = '/public/admission/' + token;
 const steps = n => html`<ol class="steps noprint">${['Seus dados', 'Contrato', 'Pronto'].map((s, i) => html`<li class="${i < n ? 'done' : i === n ? 'cur' : ''}" ${i === n ? raw('aria-current="step"') : ''}>${s}</li>`)}</ol>`;
 function admission(a, edit) {
   document.title = `Contratação - ${a.name}`;
@@ -45,4 +44,9 @@ function announcement(a) {
     ${a.confirmed_at ? html`<div class="note ok">Leitura confirmada em ${dateTime(a.confirmed_at)}.</div>` : html`<form>${errorBox}<button class="btn pri">Li e estou ciente</button></form>`}`);
   if (!a.confirmed_at) $('form').onsubmit = e => { e.preventDefault(); busy(e.target, async () => { await api('POST', '/public/announcement/' + token, {}); announcement({ ...a, confirmed_at: new Date().toISOString() }); }); };
 }
-try { if (kind === 'admissao') admission(await api('GET', url)); else announcement(await api('GET', '/public/announcement/' + token)); } catch (e) { fail(e); }
+export async function mount(root, kind, tk) {
+  app = root; token = tk; url = '/public/admission/' + tk;
+  try { if (kind === 'admissao') admission(await api('GET', url)); else announcement(await api('GET', '/public/announcement/' + tk)); } catch (e) { fail(e); }
+}
+const at = /^\/(admissao|comunicado)\/([\w-]+)$/.exec(location.pathname);
+if (at) mount(find('#app'), at[1], at[2]);
