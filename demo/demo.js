@@ -112,7 +112,7 @@ function phone(kind) {
   if ($('#fill', d)) $('#fill', d).onclick = () => { const f = $('form', d); if (!f) return; for (const i of f.elements) { if (i.type === 'checkbox') i.checked = true; else if (i.name === 'sign_name') i.value = c.adm.find(a => a.token === token).data.nome; else if (i.name && !i.value && PERSON[i.name]) i.value = PERSON[i.name]; } $('button.pri:not([type=button])', f).scrollIntoView({ block: 'center' }); };
 }
 const bar = () => {
-  $('#who').innerHTML = String(html`${[['admin', 'Você, administrador'], ['client', `Cliente: ${DB[0].company.razao}`]].map(([k, l]) => html`<button class="btn" data-r="${k}" aria-pressed="${k === role}">${l}</button>`)}<button class="btn" data-p="admissao">Candidato</button><button class="btn" data-p="comunicado">Colaborador</button>`);
+  $('#who').innerHTML = String(html`${[['admin', 'Administrador'], ['client', 'Cliente']].map(([k, l]) => html`<button data-r="${k}" aria-pressed="${k === role}">${l}</button>`)}<button data-p="admissao">Candidato</button><button data-p="comunicado">Colaborador</button>`);
   document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; active = null; bar(); boot(); });
   document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => phone(b.dataset.p));
 };

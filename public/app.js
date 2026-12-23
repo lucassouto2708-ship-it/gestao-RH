@@ -1,9 +1,12 @@
 import { CONTRACT_TYPES, MONTHS, TEMPLATE_VARS, sectionsFor, cleanPerson, contractVars, digits, fillTemplate, money, nextAnnual, renderText, today } from './shared.js';
 import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, paper, fmtDate, dateTime } from './ui.js';
+import { ICONS } from './icons.js';
 
 const app = $('#app'), dlg = $('#dlg');
 let me = {}, view = 0;
-const NAV = [['', 'Início'], ['contratacoes', 'Contratações'], ['vagas', 'Vagas'], ['comunicados', 'Comunicados'], ['colaboradores', 'Colaboradores'], ['aniversarios', 'Aniversários'], ['modelos', 'Modelos de contrato'], ['ajustes', 'Ajustes']];
+const NAV = [['', 'Início'], ['contratacoes', 'Contratações', 'Admissão'], ['vagas', 'Vagas', 'Admissão'], ['modelos', 'Modelos de contrato', 'Admissão'], ['colaboradores', 'Colaboradores', 'Equipe'], ['comunicados', 'Comunicados', 'Equipe'], ['aniversarios', 'Aniversários', 'Equipe'], ['ajustes', 'Ajustes', 'Empresa']];
+const icon = k => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`);
+const navLink = (k, l, page) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${icon(k || 'inicio')}${l}</a>`;
 // Administrador geral (me.admin): vê todas as empresas clientes e entra em uma por vez (me.companyId).
 const enter = async id => { await api('POST', '/companies/enter', { id }); me = await api('GET', '/me'); };
 const base = () => me.linkBase || location.origin;
@@ -75,9 +78,18 @@ const pages = {
     const [emp, vac, adm, ann] = await Promise.all(['/employees', '/vacancies', '/admissions', '/announcements'].map(p => api('GET', p)));
     const act = emp.filter(e => e.status === 'Ativo'), openV = vac.filter(v => v.remaining > 0 && v.status === 'Aberta'), openA = adm.filter(a => !['efetivado', 'cancelado'].includes(a.status));
     const bd = act.filter(e => e.birth_date).map(bday).filter(b => b.days <= 30).sort((a, b) => a.days - b.days);
-    return html`<div class="top"><h1>Início</h1><a class="btn pri" href="#/contratacoes/nova">Contratar pessoa</a></div>
-      ${me.company.razao ? '' : html`<div class="note">Os contratos precisam dos dados da sua empresa. <a href="#/ajustes">Preencher agora</a></div>`}
-      <div class="tally"><a href="#/colaboradores"><b>${act.length}</b><span>colaboradores ativos</span></a><a href="#/vagas"><b>${openV.reduce((s, v) => s + v.remaining, 0)}</b><span>vagas a preencher</span></a><a href="#/contratacoes"><b>${openA.length}</b><span>contratações em andamento</span></a><a href="#/aniversarios"><b>${bd.length}</b><span>aniversários em 30 dias</span></a></div>
+    const go = (href, label) => html`<a class="btn sm" href="${href}">${label}</a>`;
+    const todo = [
+      ...(me.company.razao ? [] : [['bad', 'Preencha os dados da sua empresa', 'Sem eles, os contratos saem com espaços em branco.', go('#/ajustes', 'Preencher')]]),
+      ...openA.filter(a => a.status === 'assinado').map(a => ['', `${a.name} assinou o contrato`, `${a.job.role}, início em ${fmtDate(a.job.start_date)}. Falta efetivar.`, go('#/contratacoes/' + a.id, 'Conferir')]),
+      ...openA.filter(a => a.expired).map(a => ['bad', `O link de ${a.name} expirou`, 'A pessoa não consegue mais abrir a contratação.', go('#/contratacoes/' + a.id, 'Gerar novo link')]),
+      ...openV.filter(v => v.overdue).map(v => ['bad', `A vaga de ${v.title} passou do prazo`, `${plural(v.remaining, 'pessoa a contratar', 'pessoas a contratar')}, prazo era ${fmtDate(v.deadline)}.`, go('#/contratacoes/nova/' + v.id, 'Contratar')]),
+      ...bd.filter(b => b.days === 0).map(b => ['sun', `Hoje é aniversário de ${b.e.name}`, `${b.years} anos${b.e.department ? ', ' + b.e.department : ''}`, waBtn(b.e.phone, bdayMsg(b.e), 'Dar parabéns')]),
+    ];
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: 'numeric', month: 'long' });
+    return html`<div class="top"><div><h1>Início</h1><span class="mute">${hoje[0].toUpperCase() + hoje.slice(1)}</span></div><a class="btn pri" href="#/contratacoes/nova">Contratar pessoa</a></div>
+      <h2 class="todo-h">${todo.length ? 'Precisa da sua atenção' : 'Nada pendente hoje'}</h2>${todo.length ? html`<ul class="todo">${todo.map(([c, t, d, b]) => html`<li><span class="dot ${c}"></span><div class="grow"><strong>${t}</strong><small>${d}</small></div>${b}</li>`)}</ul>` : ''}
+      <div class="tally">${[['colaboradores', act.length, 'colaborador ativo', 'colaboradores ativos'], ['vagas', openV.reduce((s, v) => s + v.remaining, 0), 'vaga a preencher', 'vagas a preencher'], ['contratacoes', openA.length, 'contratação em andamento', 'contratações em andamento'], ['aniversarios', bd.length, 'aniversário em 30 dias', 'aniversários em 30 dias']].map(([k, n, a, b]) => html`<a href="#/${k}"><b>${n}</b><span>${n === 1 ? a : b}</span></a>`)}</div>
       <div class="cols"><div><section class="card"><h2>Contratações em andamento</h2>${openA.length ? html`<ul class="list">${openA.slice(0, 6).map(a => html`<li><div class="grow"><a href="#/contratacoes/${a.id}"><strong>${a.name}</strong></a><small>${a.job.role}, início em ${fmtDate(a.job.start_date)}</small></div>${admTag(a)}</li>`)}</ul>` : empty('Nenhuma contratação em andamento.')}</section>
       <section class="card"><h2>Vagas mais urgentes</h2>${openV.length ? html`<ul class="list">${sortVac(openV).slice(0, 6).map(v => html`<li><div class="grow"><strong>${v.title}</strong><small>${plural(v.remaining, 'vaga', 'vagas')}${v.deadline ? `, até ${fmtDate(v.deadline)}` : ''}, aberta há ${plural(v.days_open, 'dia', 'dias')}</small></div>${v.overdue ? vacTag(v) : html`<span class="tag ${v.priority === 'Alta' ? 'warn' : ''}">Prioridade ${v.priority.toLowerCase()}</span>`}</li>`)}</ul>` : empty('Nenhuma vaga aberta.')}</section></div>
       <div><section class="card"><h2>Próximos aniversários</h2>${bd.length ? html`<ul class="list">${bd.slice(0, 7).map(bdayItem)}</ul>` : empty('Ninguém faz aniversário nos próximos 30 dias.')}</section>
@@ -104,7 +116,7 @@ const pages = {
     if (id === 'nova') return newAdmission(extra);
     if (id) return admissionPage(id);
     const l = await api('GET', '/admissions');
-    return html`<div class="top"><h1>Contratações</h1><a class="btn pri" href="#/contratacoes/nova">Contratar pessoa</a></div><section class="card scroll">${l.length ? html`<table><thead><tr><th>Pessoa</th><th>Cargo</th><th>Vínculo</th><th>Início</th><th>Forma</th><th>Situação</th></tr></thead><tbody>${l.map(a => html`<tr><td><a href="#/contratacoes/${a.id}"><strong>${a.name}</strong></a></td><td>${a.job.role}</td><td>${a.job.contract_type}</td><td>${fmtDate(a.job.start_date)}</td><td>${a.origin === 'link' ? 'Link enviado' : 'Preenchida pelo RH'}</td><td>${admTag(a)}</td></tr>`)}</tbody></table>` : empty('Envie um link para a pessoa preencher os dados ou preencha você mesmo.')}</section>`;
+    return html`<div class="top"><h1>Contratações</h1><a class="btn pri" href="#/contratacoes/nova">Contratar pessoa</a></div>${l.length ? [['Em andamento', l.filter(a => !['efetivado', 'cancelado'].includes(a.status))], ['Encerradas', l.filter(a => ['efetivado', 'cancelado'].includes(a.status))]].filter(g => g[1].length).map(([t, l]) => html`<section class="card"><h2>${t} (${l.length})</h2><table><thead><tr><th>Pessoa</th><th>Cargo</th><th>Vínculo</th><th>Início</th><th>Forma</th><th>Situação</th></tr></thead><tbody>${l.map(a => html`<tr><td><a href="#/contratacoes/${a.id}"><strong>${a.name}</strong></a></td><td>${a.job.role}</td><td>${a.job.contract_type}</td><td>${fmtDate(a.job.start_date)}</td><td>${a.origin === 'link' ? 'Link enviado' : 'Preenchida pelo RH'}</td><td>${admTag(a)}</td></tr>`)}</tbody></table></section>`) : empty('Envie um link para a pessoa preencher os dados ou preencha você mesmo.')}`;
   },
 
   async comunicados(id) {
@@ -119,11 +131,12 @@ const pages = {
     const draw = () => {
       const t = $('#q').value.toLowerCase(), dp = $('#fd').value, st = $('#fs').value;
       const l = all.filter(e => (!st || e.status === st) && (!dp || e.department === dp) && (!t || `${e.name} ${e.role} ${e.cpf} ${e.email}`.toLowerCase().includes(t)));
+      $('#n').textContent = plural(l.length, 'pessoa', 'pessoas');
       $('#out').innerHTML = String(l.length ? html`<table><thead><tr><th>Nome</th><th>Cargo</th><th>Vínculo</th><th>Contato</th><th>Admissão</th><th>Situação</th></tr></thead><tbody>${l.map(e => html`<tr><td><button class="link" data-e="${e.id}">${e.name}</button></td><td>${e.role}<small>${e.department}</small></td><td>${e.contract_type}</td><td>${e.phone}<small>${e.email}</small></td><td>${fmtDate(e.hired_at)}</td><td><span class="tag ${e.status === 'Ativo' ? 'ok' : 'off'}">${e.status}</span></td></tr>`)}</tbody></table>` : empty(all.length ? 'Ninguém encontrado com esse filtro.' : 'Cadastre quem já trabalha na empresa ou importe uma planilha.'));
       $$('[data-e]').forEach(b => b.onclick = () => employeeForm(all.find(e => e.id === +b.dataset.e)));
     };
     return [html`<div class="top"><h1>Colaboradores</h1><div class="row"><a class="btn" href="/api/employees.csv">Baixar planilha</a><button class="btn" id="im">Importar planilha</button><button class="btn pri" id="nv">Cadastrar colaborador</button></div></div>
-      <div class="filters"><input id="q" type="search" placeholder="Buscar por nome, cargo ou CPF" aria-label="Buscar"><select id="fd" aria-label="Departamento"><option value="">Todos os departamentos</option>${uniq(all.map(v => v.department)).map(d => html`<option>${d}</option>`)}</select><select id="fs" aria-label="Situação"><option>Ativo</option><option>Desligado</option><option value="">Todos</option></select></div><section class="card scroll" id="out"></section>`,
+      <div class="filters"><input id="q" type="search" placeholder="Buscar por nome, cargo ou CPF" aria-label="Buscar"><select id="fd" aria-label="Departamento"><option value="">Todos os departamentos</option>${uniq(all.map(v => v.department)).map(d => html`<option>${d}</option>`)}</select><select id="fs" aria-label="Situação"><option>Ativo</option><option>Desligado</option><option value="">Todos</option></select><span class="mute" id="n" role="status"></span></div><section class="card scroll" id="out"></section>`,
       () => { draw(); $('#q').oninput = $('#fd').onchange = $('#fs').onchange = draw; $('#nv').onclick = () => employeeForm(); $('#im').onclick = importForm; }];
   },
 
@@ -137,7 +150,7 @@ const pages = {
       ${miss ? html`<div class="note">${plural(miss, 'colaborador está', 'colaboradores estão')} sem data de nascimento. <a href="#/colaboradores">Completar cadastro</a></div>` : ''}
       <div class="cols"><section class="card"><h2>Próximos 30 dias</h2>${now.length ? html`<ul class="list">${now.map(bdayItem)}</ul>` : empty('Ninguém faz aniversário nos próximos 30 dias.')}</section>
       <section class="card"><h2>Tempo de empresa</h2>${works.length ? html`<ul class="list">${works.map(b => html`<li><div class="grow"><strong>${b.e.name}</strong><small>Completa ${plural(b.years, 'ano', 'anos')} em ${fmtDate(b.date)}</small></div></li>`)}</ul>` : empty('Nenhuma data nos próximos 30 dias.')}</section></div>
-      <div class="months">${MONTHS.map((m, i) => { const l = has.filter(e => +e.birth_date.slice(5, 7) === i + 1).sort((a, b) => a.birth_date.slice(8) - b.birth_date.slice(8)); return html`<section class="card ${i + 1 === cur ? 'cur' : ''}"><h2>${m[0].toUpperCase() + m.slice(1)}</h2>${l.length ? html`<dl>${l.map(e => html`<dt>${e.birth_date.slice(8)}</dt><dd>${e.name}</dd>`)}</dl>` : html`<span class="mute">Ninguém</span>`}</section>`; })}</div>`;
+      <section class="card"><h2>Ano todo</h2><dl class="months">${MONTHS.map((m, i) => { const l = has.filter(e => +e.birth_date.slice(5, 7) === i + 1).sort((a, b) => a.birth_date.slice(8) - b.birth_date.slice(8)); return html`<div class="${i + 1 === cur ? 'cur' : ''}"><dt>${m[0].toUpperCase() + m.slice(1)}</dt><dd>${l.length ? l.map(e => html`<span><b>${+e.birth_date.slice(8)}</b>${e.name}</span>`) : html`<span class="mute">Ninguém</span>`}</dd></div>`; })}</dl></section>`;
   },
 
   async modelos(id) {
@@ -237,9 +250,10 @@ async function admissionPage(id) {
   const n = { aguardando_dados: 0, aguardando_assinatura: 1, assinado: 2, efetivado: 3 }[a.status];
   return [html`<div class="top noprint"><div><h1>${a.name}</h1><span class="mute">${j.role}, ${j.contract_type}, início em ${fmtDate(j.start_date)}</span></div>${admTag(a)}</div>
     ${a.status === 'cancelado' ? '' : html`<ol class="steps noprint">${['Dados', 'Assinatura', 'Efetivar', 'Contratado'].map((s, i) => html`<li class="${i < n || n === 3 ? 'done' : i === n ? 'cur' : ''}">${s}</li>`)}</ol>`}
-    <div class="cols wide"><section class="card">${a.contract ? html`${a.missing.length && a.status === 'aguardando_assinatura' ? html`<div class="note noprint">Em branco no contrato: ${a.missing.join(', ').replace(/_/g, ' ')}.</div>` : ''}${paper(a.contract, a.signature, a.contract_hash, [me.company.razao, a.data.nome])}` : empty('O contrato aparece aqui quando os dados forem preenchidos.')}</section>
-    <div class="noprint">${waiting ? html`<section class="card"><h2>${a.status === 'aguardando_dados' ? 'Link para preencher os dados' : 'Link para ler e assinar'}</h2>${a.expired ? html`<p>O link venceu em ${dateTime(a.expires_at)}.</p><button class="btn pri" data-a="renew">Gerar novo link</button>` : html`<div class="copy"><input readonly value="${link}" aria-label="Link"><button class="btn" data-a="copy">Copiar</button></div><div class="row">${waBtn(a.phone, admMsg(a), 'Enviar por WhatsApp')}${me.mail && a.email ? html`<button class="btn sm" data-a="email">Enviar por e-mail</button>` : ''}</div><p class="mute"><br>Vale até ${dateTime(a.expires_at)}. Quem tiver o link acessa os dados, então envie só para a pessoa.</p>`}</section>` : ''}
-    <section class="card"><h2>Ações</h2><div class="row">${a.contract ? html`<button class="btn" data-a="print">Imprimir ou PDF</button>` : ''}${live && a.contract ? html`<button class="btn pri" data-a="finish">Efetivar contratação</button>` : ''}${waiting ? html`<button class="btn" data-a="edit">${a.contract ? 'Editar dados' : 'Editar ou preencher eu mesmo'}</button>` : ''}${live && a.contract ? html`<button class="btn" data-a="reopen">Reabrir</button>` : ''}${live ? html`<button class="btn del" data-a="cancel">Cancelar contratação</button>` : ''}${a.employee_id ? html`<a class="btn" href="#/colaboradores">Ver colaboradores</a>` : ''}</div></section>
+    <div class="cols wide"><section class="card mat">${a.contract ? html`${a.missing.length && a.status === 'aguardando_assinatura' ? html`<div class="note noprint">Em branco no contrato: ${a.missing.join(', ').replace(/_/g, ' ')}.</div>` : ''}${paper(a.contract, a.signature, a.contract_hash, [me.company.razao, a.data.nome])}` : empty('O contrato aparece aqui quando os dados forem preenchidos.')}</section>
+    <div class="noprint info">${waiting ? html`<section class="next"><h2>${a.status === 'aguardando_dados' ? 'Envie o link para preencher os dados' : 'Envie o link para ler e assinar'}</h2>${a.expired ? html`<p>O link venceu em ${dateTime(a.expires_at)}.</p><button class="btn pri" data-a="renew">Gerar novo link</button>` : html`<div class="copy"><input readonly value="${link}" aria-label="Link"><button class="btn" data-a="copy">Copiar</button></div><div class="row">${waBtn(a.phone, admMsg(a), 'Enviar por WhatsApp')}${me.mail && a.email ? html`<button class="btn sm" data-a="email">Enviar por e-mail</button>` : ''}</div><p><br>Vale até ${dateTime(a.expires_at)}. Quem tiver o link acessa os dados, então envie só para a pessoa.</p>`}</section>` : ''}
+    ${a.status === 'assinado' ? html`<section class="next"><h2>Contrato assinado</h2><p>Confira os dados e efetive para incluir a pessoa na equipe.</p><button class="btn pri" data-a="finish">Efetivar contratação</button></section>` : ''}
+    <div class="acts">${a.contract ? html`<button class="btn" data-a="print">Imprimir ou PDF</button>` : ''}${a.status === 'aguardando_assinatura' ? html`<button class="btn" data-a="finish">Efetivar contratação</button>` : ''}${waiting ? html`<button class="btn" data-a="edit">${a.contract ? 'Editar dados' : 'Editar ou preencher eu mesmo'}</button>` : ''}${live && a.contract ? html`<button class="btn" data-a="reopen">Reabrir</button>` : ''}${a.employee_id ? html`<a class="btn" href="#/colaboradores">Ver colaboradores</a>` : ''}${live ? html`<button class="btn quiet del" data-a="cancel">Cancelar contratação</button>` : ''}</div>
     <section class="card"><h2>Condições</h2><dl>${[['Salário ou valor', money(j.salary)], ['Departamento', j.department], ['Jornada', j.workload], ['Local', j.workplace], ['Experiência', j.trial_days && `${j.trial_days} dias`]].filter(x => x[1]).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl></section>
     ${a.data.nome ? html`<section class="card"><h2>Dados da pessoa</h2><dl>${sectionsFor(j.contract_type).flatMap(s => s.fields).filter(f => a.data[f.k]).map(f => html`<dt>${f.label}</dt><dd>${f.type === 'date' ? fmtDate(a.data[f.k]) : a.data[f.k]}</dd>`)}</dl></section>` : ''}</div></div>`, () => {
     document.title = `Contrato - ${a.name}`;
@@ -287,9 +301,9 @@ async function announcementPage(id) {
 /* ---------- modelos ---------- */
 const SAMPLE = [{ nome: 'Maria de Souza Lima', cpf: '529.982.247-25', nascimento: '1994-05-12', rg: '12.345.678-9', rg_orgao: 'SSP/SP', estado_civil: 'Solteiro(a)', nacionalidade: 'Brasileira', naturalidade: 'Campinas/SP', nome_mae: 'Ana de Souza', email: 'maria@exemplo.com', telefone: '(11) 98888-7777', cep: '01001-000', logradouro: 'Rua Exemplo', numero: '100', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', razao_social: 'Maria Lima Serviços Ltda', cnpj: '11.222.333/0001-81' }, { role: 'Analista', department: 'Financeiro', salary: 3500, start_date: today(), workload: 'segunda a sexta, das 8h às 17h48', workplace: 'sede da empresa', trial_days: 45 }];
 function templatePage(t) {
-  return [html`<div class="top"><h1>${t ? t.name : 'Novo modelo'}</h1><div class="row">${t ? html`<button class="btn del" id="rm">Excluir modelo</button>` : ''}<button class="btn" id="pv">Ver exemplo</button></div></div><form class="card" id="tp" novalidate><div class="grid">${field({ k: 'name', label: 'Nome do modelo' }, t?.name)}${field(sel('contract_type', 'Vínculo', CONTRACT_TYPES), t?.contract_type)}</div><br>
-    <strong>Campos automáticos</strong><p class="mute">Clique para inserir no texto. Eles são trocados pelos dados de cada pessoa.</p>${Object.entries(TEMPLATE_VARS).map(([g, l]) => html`<div class="mute">${g}</div><div class="vars">${l.map(v => html`<button type="button" data-k="${v}">${v}</button>`)}</div>`)}
-    ${field({ k: 'body', label: 'Texto do contrato', type: 'textarea', rows: 26, wide: true, hint: '# título, ## cláusula, **negrito**. Deixe uma linha vazia entre os parágrafos.' }, t?.body)}<br>${errorBox}<button class="btn pri">Salvar modelo</button></form>`, () => {
+  return [html`<div class="top"><h1>${t ? t.name : 'Novo modelo'}</h1><div class="row">${t ? html`<button class="btn del" id="rm">Excluir modelo</button>` : ''}<button class="btn" id="pv">Ver exemplo</button></div></div><form class="card editor" id="tp" novalidate><div><div class="grid">${field({ k: 'name', label: 'Nome do modelo' }, t?.name)}${field(sel('contract_type', 'Vínculo', CONTRACT_TYPES), t?.contract_type)}
+    ${field({ k: 'body', label: 'Texto do contrato', type: 'textarea', rows: 26, wide: true, hint: '# título, ## cláusula, **negrito**. Deixe uma linha vazia entre os parágrafos.' }, t?.body)}</div><br>${errorBox}<button class="btn pri">Salvar modelo</button></div>
+    <aside><h2>Campos automáticos</h2><p class="mute">Clique para inserir no texto. Eles são trocados pelos dados de cada pessoa.</p>${Object.entries(TEMPLATE_VARS).map(([g, l]) => html`<strong>${g}</strong><div class="vars">${l.map(v => html`<button type="button" data-k="${v}">${v}</button>`)}</div>`)}</aside></form>`, () => {
     const f = $('#tp'), ta = f.elements.body;
     $$('[data-k]').forEach(b => b.onclick = () => { ta.setRangeText(`{{${b.dataset.k}}}`, ta.selectionStart, ta.selectionEnd, 'end'); ta.focus(); });
     $('#pv').onclick = () => modal('Exemplo com dados fictícios', html`<div class="sheet">${paper(fillTemplate(ta.value, contractVars(SAMPLE[0], { ...SAMPLE[1], contract_type: f.elements.contract_type.value }, me.company)).text, null, '', [me.company.razao, SAMPLE[0].nome])}</div>`);
@@ -304,26 +318,35 @@ function auth(code) {
   app.innerHTML = String(html`<div class="auth"><form novalidate><h1>${setup ? 'Criar primeiro acesso' : 'Gestão de RH'}</h1>${setup ? html`${field({ k: 'code', label: 'Código de instalação', hint: 'Aparece no terminal onde o sistema foi iniciado.' }, code)}${field({ k: 'name', label: 'Seu nome', ac: 'name' })}` : ''}${field({ k: 'email', label: 'E-mail', type: 'email', ac: 'username' })}${field({ k: 'password', label: 'Senha', type: 'password', ac: setup ? 'new-password' : 'current-password', hint: setup ? 'Mínimo de 10 caracteres' : '' })}${errorBox}<button class="btn pri">${setup ? 'Criar acesso' : 'Entrar'}</button></form></div>`);
   $('form', app).onsubmit = async e => { e.preventDefault(); const f = e.target; showErrors(f); try { await api('POST', setup ? '/setup' : '/login', values(f)); me = await api('GET', '/me'); if (setup) location.hash = '#/ajustes'; route(); } catch (x) { showErrors(f, x); } };
 }
+let moved = false; // na primeira tela o foco fica onde o navegador colocou
 async function route() {
   const my = ++view, [name = '', ...args] = location.hash.replace(/^#\/?/, '').split('/');
   if (!me.user) return auth(name === 'instalar' ? args[0] : '');
   let page = Object.hasOwn(pages, name) ? name : '';
   if (page === 'clientes' && !me.admin) page = '';
   if (me.admin && !me.companyId) page = 'clientes';
+  const wait = setTimeout(() => document.body.classList.add('loading'), 150);
   try {
     const r = await pages[page](...args); if (my !== view) return;
     const [body, after] = Array.isArray(r) ? r : [r];
     document.title = `${NAV.find(n => n[0] === page)?.[1] || 'Empresas clientes'} - Gestão de RH`;
     const same = app.dataset.at === location.hash; app.dataset.at = location.hash;
-    app.innerHTML = String(html`<div class="shell"><aside class="side">${me.admin ? html`<div class="admin"><a href="#/clientes" ${page === 'clientes' ? raw('aria-current="page"') : ''}>Empresas clientes</a>${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}<nav aria-label="Principal">${(me.admin && !me.companyId ? [] : NAV).map(([k, l]) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${l}</a>`)}</nav><div class="who"><div>${me.user.name}</div><button id="out-btn">Sair</button></div></aside><main class="page">${body}</main></div>`);
+    const nav = me.admin && !me.companyId ? [] : NAV, groups = [...new Set(nav.map(n => n[2]))];
+    document.body.classList.remove('navopen');
+    app.innerHTML = String(html`<a class="skip" href="#conteudo" id="skip">Ir para o conteúdo</a><div class="shell"><div class="mob"><button id="mb" aria-label="Abrir menu" aria-expanded="false" aria-controls="side">${icon('menu')}</button><span>${me.company.razao || 'Gestão de RH'}</span></div><div class="veil" id="veil"></div>
+      <aside class="side" id="side"><button class="shut" id="mx" aria-label="Fechar menu">${icon('fechar')}</button>${me.admin ? html`<div class="admin">${navLink('clientes', 'Empresas clientes', page)}${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}
+      ${groups.map(g => html`${g ? html`<div class="sec">${g}</div>` : ''}<nav aria-label="${g || 'Principal'}">${nav.filter(n => n[2] === g).map(([k, l]) => navLink(k, l, page))}</nav>`)}<div class="who"><span class="grow">${me.user.name}</span><button id="out-btn">Sair</button></div></aside><main class="page" id="conteudo">${body}</main></div>`);
+    const menu = on => { document.body.classList.toggle('navopen', on); $('#mb').setAttribute('aria-expanded', on); $(on ? '#mx' : '#mb').focus(); };
+    $('#mb').onclick = () => menu(true); $('#mx').onclick = $('#veil').onclick = () => menu(false); $('#side').onkeydown = e => { if (e.key === 'Escape' && document.body.classList.contains('navopen')) menu(false); };
+    const h1 = $('main h1'); if (h1) h1.tabIndex = -1; $('#skip').onclick = e => { e.preventDefault(); h1?.focus(); };
     $('#out-btn').onclick = async () => { try { await api('POST', '/logout', {}); me = await api('GET', '/me'); route(); } catch (e) { toast(e.message); } };
     if ($('#sw')) $('#sw').onchange = async e => { await enter(+e.target.value); if (/^#\/?$/.test(location.hash)) route(); else location.hash = '#/'; };
-    after?.(); if (!same) scrollTo(0, 0);
+    after?.(); if (!same) { scrollTo(0, 0); if (moved) h1?.focus({ preventScroll: true }); } moved = true;
   } catch (e) {
     if (my !== view) return;
     if (e.status === 401) { me = await api('GET', '/me'); return route(); }
-    console.error(e); app.innerHTML = String(html`<div class="auth"><form><h1>Algo deu errado</h1><p>${e.message}</p><a class="btn pri" href="/">Voltar ao início</a></form></div>`);
-  }
+    console.error(e); app.innerHTML = String(html`<div class="auth"><form><h1>Algo deu errado</h1><p>${e.message}</p><a class="btn pri" href="./">Voltar ao início</a></form></div>`);
+  } finally { clearTimeout(wait); if (my === view) document.body.classList.remove('loading'); }
 }
 addEventListener('hashchange', () => { if (dlg.open) dlg.close(); route(); });
 me = await api('GET', '/me'); route();

@@ -60,3 +60,8 @@ export const paper = (text, sig, hash, parties) => html`<div class="paper">${raw
   <div class="signs"><div>${parties[0] || 'Empresa'}</div><div>${parties[1]}${sig ? html`<br>Assinado eletronicamente em ${dateTime(sig.at)}` : ''}</div></div>
   ${sig ? html`<div class="proof"><strong>Registro da assinatura eletrônica</strong><br>Nome digitado: ${sig.name}${sig.cpf ? html`<br>CPF: ${sig.cpf}` : ''}<br>Data e hora: ${dateTime(sig.at)} (horário de Brasília)${sig.ip ? html`<br>Endereço IP: ${sig.ip}` : ''}<br>Código do documento (SHA-256): ${hash}</div>` : ''}</div>`;
 export { fmtDate };
+
+// No celular cada linha de tabela vira um bloco; o rótulo de cada valor vem do cabeçalho da coluna.
+new MutationObserver(() => {
+  for (const td of $$('td:not([data-l])')) td.dataset.l = td.closest('table').tHead?.rows[0].cells[td.cellIndex]?.textContent.trim() || '';
+}).observe(document.body, { childList: true, subtree: true });

@@ -361,8 +361,8 @@ export function createApp({ dataDir = './data', baseUrl = '', trustProxy = false
   on('POST', '/public/announcement/:token', ({ p }) => { const r = pubAnn(p[0]); if (!r.confirmed_at) q.run('UPDATE recipients SET confirmed_at=? WHERE id=?', now(), r.rid); return { ok: true }; }, true);
 
   /* ----- HTTP ----- */
-  const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-  const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/public.js': 'public.js', '/shared.js': 'shared.js', '/ui.js': 'ui.js', '/style.css': 'style.css' };
+  const TYPES = { '.woff2': 'font/woff2', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+  const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/public.js': 'public.js', '/shared.js': 'shared.js', '/ui.js': 'ui.js', '/icons.js': 'icons.js', '/hanken-grotesk.woff2': 'hanken-grotesk.woff2', '/style.css': 'style.css' };
   async function body(req) {
     if (!/^application\/json/i.test(req.headers['content-type'] || '')) throw new Fail(415, 'Formato não aceito');
     const parts = []; let n = 0;
