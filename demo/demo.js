@@ -1,5 +1,6 @@
 // Demonstração: responde às chamadas /api no próprio navegador, com dados fictícios em memória.
-import * as S from './shared.js';
+import * as S from '../shared.js';
+globalThis.DEMO = true;
 const T = S.today(), iso = (d, y) => { const x = S.addDays(T, d); return y ? (y + x.slice(4)).replace(/^(\d{4})-02-29$/, '$1-02-28') : x; };
 const now = () => new Date().toISOString(), tok = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
 const fail = (error, status = 400, fields) => { throw { status, error, fields }; };
@@ -8,7 +9,7 @@ const body = tipo => `# Contrato ${tipo}\n\n**EMPRESA:** {{empresa_razao}}, CNPJ
 const PERSON = { nome: 'Marina Costa', cpf: '529.982.247-25', nascimento: '1996-08-14', rg: '12.345.678-9', rg_orgao: 'SSP/SP', estado_civil: 'Solteiro(a)', nacionalidade: 'Brasileira', nome_mae: 'Lúcia Costa', email: 'marina@exemplo.com', telefone: '(11) 90000-0000', cep: '01001-000', logradouro: 'Rua Modelo', numero: '120', complemento: 'Apto 31', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', razao_social: 'Marina Costa Serviços Ltda', cnpj: '11.222.333/0001-81' };
 
 function mkCompany(razao, cnpj, cidade, person, people, vacs) {
-  const c = { id: nid(), active: true, company: { razao, cnpj, cidade, endereco: `Av. Principal, 500, Centro, ${cidade}`, representante: person, representante_cpf: '111.444.777-35' }, users: [{ id: nid(), name: person, email: 'rh@exemplo.com' }], emp: [], vac: [], adm: [], ann: [] };
+  const c = { id: nid(), active: true, company: { razao, cnpj, cidade, endereco: `Av. Principal, 500, Centro, ${cidade}`, representante: person, representante_cpf: '111.444.777-35' }, users: [{ id: nid(), name: person, email: `gestor${seq}@exemplo.com`, role: 'gestor' }], emp: [], vac: [], adm: [], ann: [] };
   c.tpl = [['CLT com experiência', 'CLT', 'individual de trabalho por experiência'], ['CLT por prazo indeterminado', 'CLT', 'individual de trabalho'], ['Prestação de serviços (PJ)', 'PJ', 'de prestação de serviços']].map(([name, contract_type, t]) => ({ id: nid(), name, contract_type, body: body(t) }));
   c.emp = people.map(([name, department, role, bd, salary], i) => { const birth_date = iso(bd, 1985 + i * 2), email = `pessoa${i + 1}@exemplo.com`, phone = '(11) 90000-0000'; return { id: nid(), name, email, phone, birth_date, cpf: '', department, role, contract_type: 'CLT', salary, hired_at: iso(bd + 11, 2019 + i % 6), status: 'Ativo', left_at: null, data: { nome: name, email, telefone: phone, nascimento: birth_date } }; });
   c.vac = vacs.map(([title, department, quantity, priority, op, dl, salary]) => ({ id: nid(), title, department, quantity, priority, contract_type: 'CLT', reason: 'Aumento de quadro', salary, opened_at: iso(op), deadline: dl == null ? null : iso(dl), status: 'Aberta', notes: '' }));
@@ -26,7 +27,23 @@ const DB = [
   mkCompany('Transportes Rota Sul Ltda', '11.222.333/0001-81', 'Curitiba/PR', 'Lia Borges', [['Leandro Dias', 'Operação', 'Motorista', 8, 3600], ['Mônica Reis', 'Operação', 'Coordenadora', 120, 5400]], [['Motorista categoria E', 'Operação', 4, 'Alta', -33, 5, 3600]]),
 ];
 let role = 'admin', active = null;
-const cur = () => DB.find(c => c.id === (role === 'client' ? DB[0].id : active)) || fail('Abra uma empresa', 409);
+const MASTER = [{ id: 1, name: 'Você', email: 'voce@exemplo.com', role: 'master' }];
+{ const e = DB[0].emp[0]; DB[0].users.push({ id: nid(), name: e.name, email: e.email, role: 'funcionario', employee_id: e.id }); }
+const eu = () => DB[0].emp[0]; // quem aparece na visão "Funcionário"
+const allUsers = () => [...MASTER.map(u => ({ ...u, company: '' })), ...DB.flatMap(c => c.users.map(u => ({ ...u, company_id: c.id, company: c.company.razao })))];
+const senhaOk = p => String(p ?? '').length >= 10 || fail('A senha precisa ter pelo menos 10 caracteres');
+function saveUser(b, id) {
+  need(b.name, 'nome'); need(b.email, 'e-mail'); if (allUsers().some(u => u.email === b.email && u.id !== id)) fail('Já existe um usuário com esse e-mail');
+  if (id === 1 && b.role !== 'master') fail('Você não pode tirar o próprio acesso de master');
+  const c = b.role === 'master' ? null : DB.find(x => x.id === +b.company_id) || fail('Escolha a empresa'), employee_id = b.role === 'funcionario' ? (c.emp.find(e => e.id === +b.employee_id) || fail('Escolha o colaborador')).id : null;
+  if (employee_id && allUsers().some(u => u.employee_id === employee_id && u.id !== id)) fail('Este colaborador já tem um acesso', 409);
+  const old = id && allUsers().find(u => u.id === id), u = { id: id || nid(), name: b.name, email: b.email, role: b.role, employee_id, blocked: old?.blocked || false, must_change: old ? old.must_change : true };
+  for (const l of [MASTER, ...DB.map(x => x.users)]) { const i = l.findIndex(x => x.id === id); if (i >= 0) l.splice(i, 1); }
+  (c ? c.users : MASTER).push(u);
+}
+const setUser = (id, o) => { for (const l of [MASTER, ...DB.map(x => x.users)]) { const u = l.find(x => x.id === +id); if (u) return Object.assign(u, o); } fail('Usuário não encontrado', 404); };
+const meuCom = id => { const a = DB[0].ann.find(x => x.id === +id), r = a?.recipients.find(x => x.eid === eu().id); return r ? { a, r } : fail('Comunicado não encontrado', 404); };
+const cur = () => DB.find(c => c.id === (role !== 'admin' ? DB[0].id : active)) || fail('Abra uma empresa', 409);
 const find = (l, id) => l.find(x => x.id === +id) || fail('Não encontrado', 404);
 const vacOut = (c, v) => { const on = c.adm.filter(a => a.vacancy_id === v.id), filled = on.filter(a => a.status === 'efetivado').length; return { ...v, filled, in_progress: on.filter(a => !['efetivado', 'cancelado'].includes(a.status)).length, remaining: ['Aberta', 'Pausada'].includes(v.status) ? Math.max(0, v.quantity - filled) : 0, days_open: Math.max(0, S.daysBetween(v.opened_at, T)), overdue: v.status === 'Aberta' && !!v.deadline && v.deadline < T }; };
 const num = (v, l) => { if (v == null || v === '') return null; const n = S.parseMoney(v); return n ?? fail(`Valor inválido: ${l}`); };
@@ -47,7 +64,7 @@ function admit(c, b) {
 function announce(c, b, author) {
   const title = need(b.title, 'título'), text = need(b.body, 'mensagem'), to = c.emp.filter(e => e.status === 'Ativo' && (b.mode === 'all' || (b.mode === 'departments' ? b.departments.includes(e.department) : b.employees.map(Number).includes(e.id))));
   if (!to.length) fail('Nenhum colaborador ativo nessa seleção');
-  const a = { id: nid(), title, body: text, author, audience: b.mode === 'all' ? 'Todos' : b.mode === 'departments' ? b.departments.join(', ') : 'Pessoas escolhidas', created_at: now(), recipients: to.map(e => ({ token: tok(), name: e.name, email: e.email, phone: e.phone, department: e.department, email_status: 'pendente', read_at: null, confirmed_at: null })) };
+  const a = { id: nid(), title, body: text, author, audience: b.mode === 'all' ? 'Todos' : b.mode === 'departments' ? b.departments.join(', ') : 'Pessoas escolhidas', created_at: now(), recipients: to.map(e => ({ eid: e.id, token: tok(), name: e.name, email: e.email, phone: e.phone, department: e.department, email_status: 'pendente', read_at: null, confirmed_at: null })) };
   c.ann.unshift(a); return a;
 }
 const saveEmp = (c, b, e) => { const type = b.contract_type || 'CLT', d = person(b.data, type, { minimal: true, needCpf: false }), status = b.status || 'Ativo'; if (status === 'Ativo' && d.cpf && c.emp.some(x => x !== e && x.cpf === d.cpf && x.status === 'Ativo')) fail('Já existe um colaborador ativo com esse CPF', 409, { cpf: 'CPF já cadastrado' }); const n = { name: d.nome, email: d.email, phone: d.telefone, birth_date: d.nascimento || null, cpf: d.cpf, department: b.department || '', role: b.role || '', contract_type: type, salary: num(b.salary, 'salário'), hired_at: b.hired_at || null, status, left_at: status === 'Ativo' ? null : b.left_at || T, data: { ...e?.data, ...d } }; if (e) Object.assign(e, n); else c.emp.push(e = { id: nid(), ...n }); return e; };
@@ -58,20 +75,25 @@ const saveEmp = (c, b, e) => { const type = b.contract_type || 'CLT', d = person
   DB[0].vac.push({ ...DB[0].vac[1], id: nid(), title: 'Entregador(a)', department: 'Logística', quantity: 1, opened_at: iso(-140), deadline: iso(-100), status: 'Preenchida' }); }
 // exemplos já em andamento
 for (const c of DB) { const v = c.vac[0]; admit(c, { origin: 'link', name: 'Marina Costa', email: 'marina@exemplo.com', phone: '11900000000', template_id: c.tpl[0].id, vacancy_id: v.id, role: v.title, department: v.department, salary: v.salary, start_date: iso(12), trial_days: 45, workload: 'Segunda a sexta, das 8h às 17h48', workplace: 'Sede da empresa' }); }
-{ const a = announce(DB[0], { title: 'Novo horário de funcionamento', body: 'Pessoal,\n\nA partir da próxima semana, a loja abre às **6h30**. Confiram a nova escala com a gerência.', mode: 'all' }, 'Sônia Ribeiro'); a.recipients.slice(0, 3).forEach(r => r.read_at = r.confirmed_at = now()); a.recipients[3].read_at = now(); }
+{ const c = DB[0], e = eu(), a = admit(c, { origin: 'manual', template_id: c.tpl[1].id, role: e.role, department: e.department, salary: e.salary, start_date: e.hired_at, workload: '44 horas semanais', workplace: 'Loja', data: { ...PERSON, cpf: '111.444.777-35', nome: e.name, email: e.email, nascimento: e.birth_date } }); Object.assign(a, { status: 'efetivado', employee_id: e.id, created_at: e.hired_at + 'T12:00:00Z', signature: { name: e.name, at: e.hired_at + 'T12:00:00Z' } }); e.data = { ...a.data }; e.cpf = a.data.cpf; c.adm.push(c.adm.shift()); }
+{ const a = announce(DB[0], { title: 'Novo horário de funcionamento', body: 'Pessoal,\n\nA partir da próxima semana, a loja abre às **6h30**. Confiram a nova escala com a gerência.', mode: 'all' }, 'Sônia Ribeiro'); a.recipients.slice(1, 4).forEach(r => r.read_at = r.confirmed_at = now()); a.recipients[4].read_at = now(); a.recipients[1].reply = 'Combinado, já avisei a equipe da manhã.'; }
 { const a = announce(DB[0], { title: 'Campanha de vacinação', body: 'A equipe de saúde estará na loja na sexta-feira.', mode: 'all' }, 'Sônia Ribeiro'); a.created_at = iso(-75) + 'T12:00:00Z'; a.recipients.forEach(r => r.read_at = r.confirmed_at = a.created_at); DB[0].ann.reverse(); }
 
 const byToken = (k, t) => { for (const c of DB) { const x = k === 'adm' ? c.adm.find(a => a.token === t) : c.ann.flatMap(a => a.recipients.map(r => ({ a, r }))).find(o => o.r.token === t); if (x) return { c, x }; } fail('Este link não é válido', 404); };
 const pubAdm = (c, a) => a.status === 'cancelado' ? fail('Este link não é válido. Peça um novo ao RH.', 404) : { company: c.company.razao, status: a.status, name: a.name, job: a.job, contract: a.contract, contract_hash: a.contract_hash, data: { nome: a.name, email: a.email, telefone: a.phone, ...a.data }, signature: a.signature };
 const R = [
-  ['GET', '/me', () => { const c = role === 'client' ? DB[0] : DB.find(x => x.id === active); return { user: role === 'admin' ? { id: 1, name: 'Você (administrador)' } : c.users[0], admin: role === 'admin', companyId: c?.id || null, companies: role === 'admin' ? DB.map(x => ({ id: x.id, razao: x.company.razao })) : [], company: c?.company || {}, mail: false, linkBase: 'https://rh.exemplo.com.br' }; }],
-  ['POST', '/logout', () => fail('A saída não faz parte da demonstração')],
+  ['GET', '/me', () => { const c = role === 'admin' ? DB.find(x => x.id === active) : DB[0]; return { user: role === 'admin' ? MASTER[0] : c.users.find(u => u.role === (role === 'func' ? 'funcionario' : 'gestor')) || { name: eu().name, role: 'funcionario' }, admin: role === 'admin', companyId: c?.id || null, companies: role === 'admin' ? DB.map(x => ({ id: x.id, razao: x.company.razao })) : [], company: c?.company || {}, mail: false, linkBase: 'https://rh.exemplo.com.br' }; }],
+  ['GET', '/users', () => allUsers().sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))], ['POST', '/users', b => { senhaOk(b.password); saveUser(b); return {}; }], ['PUT', '/users/:', (b, id) => { saveUser(b, +id); return {}; }],
+  ['POST', '/users/:/password', (b, id) => { senhaOk(b.password); setUser(id, { must_change: true }); return {}; }], ['POST', '/users/:/block', (b, id) => { setUser(id, { blocked: b.blocked }); return {}; }],
+  ['GET', '/companies/:/employees', (b, id) => find(DB, id).emp.filter(e => e.status === 'Ativo')],
+  ['GET', '/portal', () => { const e = eu(), a = DB[0].adm.find(x => x.employee_id === e.id && x.contract); return { employee: e, contract: a ? { text: a.contract, hash: a.contract_hash, signature: a.signature } : null, announcements: DB[0].ann.flatMap(x => x.recipients.filter(r => r.eid === e.id).map(r => ({ id: x.id, title: x.title, created_at: x.created_at, read_at: r.read_at, confirmed_at: r.confirmed_at }))) }; }],
+  ['GET', '/portal/announcements/:', (b, id) => { const { a, r } = meuCom(id); r.read_at ??= now(); return { id: a.id, title: a.title, body: a.body, author: a.author, created_at: a.created_at, confirmed_at: r.confirmed_at, reply: r.reply }; }],
+  ['POST', '/portal/announcements/:', (b, id) => { const { r } = meuCom(id); r.read_at ??= now(); Object.assign(r, { confirmed_at: now(), reply: b.reply || '' }); return {}; }],
   ['GET', '/companies', () => DB.map(c => ({ id: c.id, active: c.active, razao: c.company.razao, cnpj: c.company.cnpj, employees: c.emp.filter(e => e.status === 'Ativo').length, vacancies: c.vac.reduce((s, v) => s + vacOut(c, v).remaining, 0), admissions: c.adm.filter(a => !['efetivado', 'cancelado'].includes(a.status)).length }))],
   ['POST', '/companies/enter', b => { active = b.id; return {}; }],
   ['PUT', '/companies/:', (b, id) => { find(DB, id).active = b.active; return {}; }],
-  ['POST', '/companies', b => { need(b.razao, 'razão social'); if (!S.validCNPJ(b.cnpj)) fail('CNPJ inválido', 400, { cnpj: 'CNPJ inválido' }); need(b.name, 'nome do responsável'); need(b.email, 'e-mail'); if (b.password.length < 10) fail('A senha precisa ter pelo menos 10 caracteres'); const c = mkCompany(b.razao, b.cnpj, '', b.name, [], []); c.company.endereco = ''; c.company.representante_cpf = ''; c.users[0].email = b.email; DB.push(c); return {}; }],
-  ['GET', '/users', () => cur().users], ['POST', '/users', b => { need(b.name, 'nome'); need(b.email, 'e-mail'); if (b.password.length < 10) fail('A senha precisa ter pelo menos 10 caracteres'); cur().users.push({ id: nid(), name: b.name, email: b.email }); return {}; }],
-  ['DELETE', '/users/:', (b, id) => { const c = cur(); c.users = c.users.filter(u => u.id !== +id); return {}; }], ['POST', '/password', () => fail('A troca de senha não faz parte da demonstração')],
+  ['POST', '/companies', b => { need(b.razao, 'razão social'); if (!S.validCNPJ(b.cnpj)) fail('CNPJ inválido', 400, { cnpj: 'CNPJ inválido' }); need(b.name, 'nome do responsável'); need(b.email, 'e-mail'); if (b.password.length < 10) fail('A senha precisa ter pelo menos 10 caracteres'); const c = mkCompany(b.razao, b.cnpj, '', b.name, [], []); c.company.endereco = ''; c.company.representante_cpf = ''; c.users[0].email = b.email; c.users[0].must_change = true; DB.push(c); return {}; }],
+  ['POST', '/password', () => fail('A troca de senha não faz parte da demonstração')],
   ['PUT', '/company', b => { need(b.razao, 'razão social'); if (b.cnpj && !S.validCNPJ(b.cnpj)) fail('CNPJ inválido'); return cur().company = b; }],
   ['GET', '/vacancies', () => { const c = cur(); return c.vac.map(v => vacOut(c, v)); }],
   ['POST', '/vacancies', b => { need(b.title, 'cargo'); cur().vac.unshift({ ...b, id: nid(), quantity: +b.quantity || 1, salary: num(b.salary, 'salário') }); return {}; }],
@@ -87,12 +109,12 @@ const R = [
   ['POST', '/admissions/:/reopen', (b, id) => { Object.assign(find(cur().adm, id), { status: 'aguardando_dados', contract: null, signature: null, missing: [], token: tok(), expires_at: expires() }); return {}; }],
   ['POST', '/admissions/:/cancel', (b, id) => { find(cur().adm, id).status = 'cancelado'; return {}; }],
   ['GET', '/announcements', () => cur().ann.map(a => ({ ...a, total: a.recipients.length, opened: a.recipients.filter(r => r.read_at).length, confirmed: a.recipients.filter(r => r.confirmed_at).length }))],
-  ['GET', '/announcements/:', (b, id) => find(cur().ann, id)], ['POST', '/announcements', b => ({ id: announce(cur(), b, role === 'admin' ? 'Administrador' : DB[0].users[0].name).id })], ['DELETE', '/announcements/:', (b, id) => { const c = cur(); c.ann = c.ann.filter(a => a.id !== +id); return {}; }],
+  ['GET', '/announcements/:', (b, id) => find(cur().ann, id)], ['POST', '/announcements', b => ({ id: announce(cur(), b, role === 'admin' ? 'Master' : DB[0].users[0].name).id })], ['DELETE', '/announcements/:', (b, id) => { const c = cur(); c.ann = c.ann.filter(a => a.id !== +id); return {}; }],
   ['GET', '/public/admission/:', (b, t) => { const { c, x } = byToken('adm', t); return pubAdm(c, x); }],
   ['POST', '/public/admission/:', (b, t) => { const { c, x } = byToken('adm', t); if (!b.consent) fail('Confirme a ciência sobre o uso dos seus dados'); build(c, x, person(b.data, x.job.contract_type)); return pubAdm(c, x); }],
   ['POST', '/public/admission/:/sign', (b, t) => { const { c, x } = byToken('adm', t); if (!b.agree) fail('Marque que leu e concorda com o contrato'); if (!S.sameName(b.name, x.data.nome)) fail('Digite seu nome completo igual ao do contrato', 400, { sign_name: 'O nome não confere' }); x.signature = { name: b.name, cpf: x.data.cpf, at: now() }; x.status = 'assinado'; return pubAdm(c, x); }],
-  ['GET', '/public/announcement/:', (b, t) => { const { c, x: { a, r } } = byToken('ann', t); r.read_at ??= now(); return { company: c.company.razao, title: a.title, body: a.body, created_at: a.created_at, name: r.name, confirmed_at: r.confirmed_at }; }],
-  ['POST', '/public/announcement/:', (b, t) => { byToken('ann', t).x.r.confirmed_at = now(); return {}; }],
+  ['GET', '/public/announcement/:', (b, t) => { const { c, x: { a, r } } = byToken('ann', t); r.read_at ??= now(); return { company: c.company.razao, title: a.title, body: a.body, created_at: a.created_at, name: r.name, confirmed_at: r.confirmed_at, reply: r.reply }; }],
+  ['POST', '/public/announcement/:', (b, t) => { Object.assign(byToken('ann', t).x.r, { confirmed_at: now(), reply: b.reply || '' }); return {}; }],
 ].map(([m, p, f]) => ({ m, f, re: new RegExp('^/api' + p.replace(/:/g, '([\\w-]+)') + '$') }));
 const real = window.fetch.bind(window);
 window.fetch = async (u, o = {}) => {
@@ -103,18 +125,17 @@ window.fetch = async (u, o = {}) => {
   return new Response(JSON.stringify(out), { status, headers: { 'Content-Type': 'application/json' } });
 };
 
-const { $, html, toast } = await import('./ui.js'), { mount } = await import('./public.js');
+const { $, html, toast } = await import('../ui.js'), { mount } = await import('../public.js');
 window.print = () => toast('A impressão funciona na versão instalada');
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href]'); if (!a) return; const h = a.getAttribute('href');
   if (h.startsWith('mailto:')) { e.preventDefault(); toast('E-mail: ' + h.slice(7)); }
   else if (h.startsWith('https://wa.me/')) { e.preventDefault(); toast('Mensagem que iria pelo WhatsApp: ' + new URL(h).searchParams.get('text')); }
-  else if (h.startsWith('/api/')) { e.preventDefault(); toast('O arquivo é baixado na versão instalada'); }
 }, true);
 const redraw = () => dispatchEvent(new HashChangeEvent('hashchange'));
 // O link do candidato ou colaborador abre em uma tela de celular sobre o sistema.
 function phone(kind) {
-  const [, page, id] = location.hash.split('/'), c = role === 'client' ? DB[0] : DB.find(x => x.id === active) || DB[0];
+  const [, page, id] = location.hash.split('/'), c = role !== 'admin' ? DB[0] : DB.find(x => x.id === active) || DB[0];
   const open = c.adm.filter(a => a.status !== 'cancelado');
   const token = kind === 'admissao' ? ((page === 'contratacoes' && open.find(a => a.id === +id)) || open.find(a => a.status !== 'efetivado') || open[0])?.token : (c.ann.find(a => page === 'comunicados' && a.id === +id) || c.ann[0])?.recipients.find((r, i, l) => !r.confirmed_at || i === l.length - 1).token;
   if (!token) return toast(kind === 'admissao' ? 'Crie uma contratação primeiro' : 'Crie um comunicado primeiro');
@@ -125,10 +146,10 @@ function phone(kind) {
   if ($('#fill', d)) $('#fill', d).onclick = () => { const f = $('form', d); if (!f) return; for (const i of f.elements) { if (i.type === 'checkbox') i.checked = true; else if (i.name === 'sign_name') i.value = c.adm.find(a => a.token === token).data.nome; else if (i.name && !i.value && PERSON[i.name]) i.value = PERSON[i.name]; } $('button.pri:not([type=button])', f).scrollIntoView({ block: 'center' }); };
 }
 const bar = () => {
-  $('#who').innerHTML = String(html`${[['admin', 'Administrador'], ['client', 'Cliente']].map(([k, l]) => html`<button data-r="${k}" aria-pressed="${k === role}">${l}</button>`)}<button data-p="admissao">Candidato</button><button data-p="comunicado">Colaborador</button>`);
+  $('#who').innerHTML = String(html`${[['admin', 'Master'], ['client', 'Gestor'], ['func', 'Funcionário']].map(([k, l]) => html`<button data-r="${k}" aria-pressed="${k === role}">${l}</button>`)}<button data-p="admissao">Candidato</button>`);
   document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { role = b.dataset.r; active = null; bar(); boot(); });
   document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => phone(b.dataset.p));
 };
-const app = await import('./app.js');
+const app = await import('../app.js');
 const boot = async () => { await app.refresh(); location.hash = '#/'; redraw(); };
 bar();

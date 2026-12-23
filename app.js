@@ -1,16 +1,21 @@
 import { CONTRACT_TYPES, MONTHS, TEMPLATE_VARS, addDays, sectionsFor, cleanPerson, contractVars, digits, fillTemplate, money, nextAnnual, renderText, today } from './shared.js';
-import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, paper, fmtDate, dateTime } from './ui.js';
+import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, paper, fmtDate, dateTime, baixar, csv } from './ui.js';
+import { REPLY } from './public.js';
+import { abrirEmpresa, conectado, demo, entrar, esquecer, sair, temSessao } from './nuvem.js';
 import { ICONS } from './icons.js';
 import { agrupar, pizza, linha, colunas } from './charts.js';
 
 const app = $('#app'), dlg = $('#dlg');
 let me = {}, view = 0;
 const NAV = [['', 'Painel'], ['contratacoes', 'Contratações', 'Admissão'], ['vagas', 'Vagas', 'Admissão'], ['modelos', 'Modelos de contrato', 'Admissão'], ['colaboradores', 'Colaboradores', 'Equipe'], ['comunicados', 'Comunicados', 'Equipe'], ['aniversarios', 'Aniversários', 'Equipe'], ['ajustes', 'Ajustes', 'Empresa']];
+// Funcionário: só o que é dele.
+const NAV_F = [['meus', 'Comunicados', '', 'comunicados'], ['meusdados', 'Meus dados', '', 'pessoa'], ['meucontrato', 'Meu contrato', '', 'modelos']];
+const NIVEL = { master: 'Master', gestor: 'Gestor', funcionario: 'Funcionário' };
 const icon = k => raw(`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`);
-const navLink = (k, l, page) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${icon(k || 'inicio')}${l}</a>`;
+const navLink = (k, l, page, ic = k) => html`<a href="#/${k}" ${k === page ? raw('aria-current="page"') : ''}>${icon(ic || 'inicio')}${l}</a>`;
 // Administrador geral (me.admin): vê todas as empresas clientes e entra em uma por vez (me.companyId).
-const enter = async id => { await api('POST', '/companies/enter', { id }); me = await api('GET', '/me'); };
-const base = () => me.linkBase || location.origin;
+const enter = async id => { abrirEmpresa(id); if (demo) await api('POST', '/companies/enter', { id }); me = await api('GET', '/me'); };
+const base = () => me.linkBase || new URL('link.html#', location.href.split('#')[0]).href;
 const first = n => n.split(' ')[0];
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
 const wa = (phone, text) => { const d = digits(phone); return d.length >= 10 ? `https://wa.me/55${d}?text=${encodeURIComponent(text)}` : null; };
@@ -46,6 +51,7 @@ const VAC_FIELDS = () => [
   sel('contract_type', 'Vínculo', CONTRACT_TYPES), sel('priority', 'Prioridade', ['Alta', 'Média', 'Baixa'], { def: 'Média' }), sel('reason', 'Motivo', ['Aumento de quadro', 'Substituição', 'Temporária']),
   { k: 'salary', label: 'Salário previsto', type: 'money', opt: true, ph: '3.500,00' }, { k: 'opened_at', label: 'Abertura', type: 'date', def: today() }, { k: 'deadline', label: 'Preencher até', type: 'date', opt: true },
   sel('status', 'Situação', ['Aberta', 'Pausada', 'Preenchida', 'Cancelada']), { k: 'notes', label: 'Observações', type: 'textarea', rows: 3, wide: true, opt: true }];
+const dec = n => n == null ? '' : n.toFixed(2).replace('.', ',');
 const moneyIn = n => n == null ? '' : n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 function vacancyForm(v) {
   const form = modal(v ? 'Editar vaga' : 'Nova vaga', html`<div class="grid">${VAC_FIELDS().map(f => field(f, v ? (f.k === 'salary' ? moneyIn(v.salary) : v[f.k]) : undefined))}</div>`, {
@@ -138,9 +144,10 @@ const pages = {
         : html`<section class="card">${empty(all.length ? 'Nenhuma vaga com esse filtro.' : 'Cadastre a primeira vaga para acompanhar o que falta preencher.')}</section>`);
       $$('[data-v]').forEach(b => b.onclick = () => vacancyForm(all.find(v => v.id === +b.dataset.v)));
     };
-    return [html`<div class="top"><h1>Relatório de vagas</h1><div class="row noprint"><button class="btn" id="pr">${icon('imprimir')}Imprimir</button><a class="btn" href="/api/vacancies.csv">${icon('baixar')}Planilha</a><button class="btn pri" id="nv">${icon('mais')}Nova vaga</button></div></div><p class="printonly">${me.company.razao || ''} Emitido em ${fmtDate(today())}</p>
+    return [html`<div class="top"><h1>Relatório de vagas</h1><div class="row noprint"><button class="btn" id="pr">${icon('imprimir')}Imprimir</button><button class="btn" id="csv">${icon('baixar')}Planilha</button><button class="btn pri" id="nv">${icon('mais')}Nova vaga</button></div></div><p class="printonly">${me.company.razao || ''} Emitido em ${fmtDate(today())}</p>
       <div class="filters noprint"><select id="fs" aria-label="Situação"><option value="pend">A preencher</option><option value="">Todas</option>${['Aberta', 'Pausada', 'Preenchida', 'Cancelada'].map(s => html`<option>${s}</option>`)}</select><select id="fd" aria-label="Departamento"><option value="">Todos os departamentos</option>${uniq(all.map(v => v.department)).map(d => html`<option>${d}</option>`)}</select></div><div id="out"></div>`,
-      () => { draw(); $('#fs').onchange = $('#fd').onchange = draw; $('#nv').onclick = () => vacancyForm(); $('#pr').onclick = () => print(); }];
+      () => { draw(); $('#fs').onchange = $('#fd').onchange = draw; $('#nv').onclick = () => vacancyForm(); $('#pr').onclick = () => print();
+        $('#csv').onclick = () => baixar('relatorio-vagas.csv', 'text/csv;charset=utf-8', csv(['Cargo', 'Departamento', 'Vínculo', 'Prioridade', 'Motivo', 'Situação', 'Quantidade', 'Preenchidas', 'Faltam', 'Em contratação', 'Abertura', 'Prazo', 'Dias em aberto', 'Atrasada', 'Salário'], all.map(v => [v.title, v.department, v.contract_type, v.priority, v.reason, v.status, v.quantity, v.filled, v.remaining, v.in_progress, fmtDate(v.opened_at), fmtDate(v.deadline), v.remaining ? v.days_open : '', v.overdue ? 'Sim' : 'Não', dec(v.salary)]))); }];
   },
 
   async contratacoes(id, extra) {
@@ -166,9 +173,10 @@ const pages = {
       $('#out').innerHTML = String(l.length ? html`<table><thead><tr><th>Nome</th><th>Setor</th><th>Vínculo</th><th>Admissão</th><th>Contato</th>${st ? '' : html`<th>Situação</th>`}</tr></thead><tbody>${l.map(e => { const w = wa(e.phone, `Olá, ${first(e.name)}!`); return html`<tr><td>${nome(e.name, e.role, html`<button class="link" data-e="${e.id}">${e.name}</button>`)}</td><td>${e.department}</td><td>${e.contract_type}</td><td>${fmtDate(e.hired_at)}</td><td>${w || e.email ? html`<span class="row">${w ? html`<a class="ib" href="${w}" target="_blank" rel="noopener" title="${e.phone}" aria-label="WhatsApp de ${e.name}, ${e.phone}">${icon('whats')}</a>` : ''}${e.email ? html`<a class="ib" href="mailto:${e.email}" title="${e.email}" aria-label="E-mail de ${e.name}, ${e.email}">${icon('email')}</a>` : ''}</span>` : ''}</td>${st ? '' : html`<td><span class="tag ${e.status === 'Ativo' ? 'ok' : 'off'}">${e.status}</span></td>`}</tr>`; })}</tbody></table>` : empty(all.length ? 'Ninguém encontrado com esse filtro.' : 'Cadastre quem já trabalha na empresa ou importe uma planilha.'));
       $$('[data-e]').forEach(b => b.onclick = () => employeeForm(all.find(e => e.id === +b.dataset.e)));
     };
-    return [html`<div class="top"><h1>Colaboradores</h1><div class="row"><a class="btn" href="/api/employees.csv">${icon('baixar')}Planilha</a><button class="btn" id="im">${icon('subir')}Importar planilha</button><button class="btn pri" id="nv">${icon('entrou')}Cadastrar colaborador</button></div></div>
+    return [html`<div class="top"><h1>Colaboradores</h1><div class="row"><button class="btn" id="csv">${icon('baixar')}Planilha</button><button class="btn" id="im">${icon('subir')}Importar planilha</button><button class="btn pri" id="nv">${icon('entrou')}Cadastrar colaborador</button></div></div>
       <div class="filters"><input id="q" type="search" placeholder="Buscar por nome, cargo ou CPF" aria-label="Buscar"><select id="fd" aria-label="Departamento"><option value="">Todos os departamentos</option>${uniq(all.map(v => v.department)).map(d => html`<option>${d}</option>`)}</select><select id="fs" aria-label="Situação"><option>Ativo</option><option>Desligado</option><option value="">Todos</option></select><span class="mute" id="n" role="status"></span></div><section class="card scroll" id="out"></section>`,
-      () => { draw(); $('#q').oninput = $('#fd').onchange = $('#fs').onchange = draw; $('#nv').onclick = () => employeeForm(); $('#im').onclick = importForm; }];
+      () => { draw(); $('#csv').onclick = () => baixar('colaboradores.csv', 'text/csv;charset=utf-8', csv(['Nome', 'CPF', 'E-mail', 'Telefone', 'Nascimento', 'Cargo', 'Departamento', 'Vínculo', 'Salário', 'Admissão', 'Situação', 'Desligamento'], all.map(e => [e.name, e.cpf, e.email, e.phone, fmtDate(e.birth_date), e.role, e.department, e.contract_type, dec(e.salary), fmtDate(e.hired_at), e.status, fmtDate(e.left_at)])));
+        $('#q').oninput = $('#fd').onchange = $('#fs').onchange = draw; $('#nv').onclick = () => employeeForm(); $('#im').onclick = importForm; }];
   },
 
   async aniversarios() {
@@ -177,11 +185,11 @@ const pages = {
     const now = has.map(bday).filter(b => b.days <= 30).sort((a, b) => a.days - b.days);
     const works = emp.filter(e => e.hired_at && e.hired_at < today()).map(e => ({ e, ...nextAnnual(e.hired_at) })).filter(b => b.days <= 30 && b.years > 0).sort((a, b) => a.days - b.days);
     const miss = emp.length - has.length;
-    return html`<div class="top"><h1>Aniversários</h1>${has.length ? html`<a class="btn" href="/api/birthdays.ics">${icon('calendario')}Agenda</a>` : ''}</div>
+    return [html`<div class="top"><h1>Aniversários</h1>${has.length ? html`<button class="btn" id="ics">${icon('calendario')}Agenda</button>` : ''}</div>
       ${miss ? html`<div class="note">${plural(miss, 'colaborador está', 'colaboradores estão')} sem data de nascimento. <a href="#/colaboradores">Completar cadastro</a></div>` : ''}
       <div class="cols"><section class="card">${tit('aniversarios', 'Próximos 30 dias')}${now.length ? html`<ul class="list">${now.map(bdayItem)}</ul>` : empty('Ninguém faz aniversário nos próximos 30 dias.')}</section>
       <section class="card">${tit('relogio', 'Tempo de empresa')}${works.length ? html`<ul class="list">${works.map(b => html`<li><div class="grow"><strong>${b.e.name}</strong><small>Completa ${plural(b.years, 'ano', 'anos')} em ${fmtDate(b.date)}</small></div></li>`)}</ul>` : empty('Nenhuma data nos próximos 30 dias.')}</section></div>
-      <section class="card">${tit('calendario', 'Ano todo')}<dl class="months">${MONTHS.map((m, i) => { const l = has.filter(e => +e.birth_date.slice(5, 7) === i + 1).sort((a, b) => a.birth_date.slice(8) - b.birth_date.slice(8)); return html`<div class="${i + 1 === cur ? 'cur' : ''}"><dt>${m[0].toUpperCase() + m.slice(1)}</dt><dd>${l.length ? l.map(e => html`<span><b>${+e.birth_date.slice(8)}</b>${e.name}</span>`) : html`<span class="mute">Ninguém</span>`}</dd></div>`; })}</dl></section>`;
+      <section class="card">${tit('calendario', 'Ano todo')}<dl class="months">${MONTHS.map((m, i) => { const l = has.filter(e => +e.birth_date.slice(5, 7) === i + 1).sort((a, b) => a.birth_date.slice(8) - b.birth_date.slice(8)); return html`<div class="${i + 1 === cur ? 'cur' : ''}"><dt>${m[0].toUpperCase() + m.slice(1)}</dt><dd>${l.length ? l.map(e => html`<span><b>${+e.birth_date.slice(8)}</b>${e.name}</span>`) : html`<span class="mute">Ninguém</span>`}</dd></div>`; })}</dl></section>`, () => { if ($('#ics')) $('#ics').onclick = () => baixar('aniversarios.ics', 'text/calendar;charset=utf-8', agenda(has)); }];
   },
 
   async modelos(id) {
@@ -191,15 +199,13 @@ const pages = {
   },
 
   async ajustes() {
-    const users = await api('GET', '/users'), c = me.company;
+    const c = me.company;
     return [html`<div class="top"><h1>Ajustes</h1></div><div class="cols wide"><form class="card" id="co" novalidate>${tit('clientes', 'Dados da empresa')}<div class="grid">${[{ k: 'razao', label: 'Razão social', wide: true }, { k: 'cnpj', label: 'CNPJ', type: 'cnpj' }, { k: 'cidade', label: 'Cidade/UF', ph: 'São Paulo/SP' }, { k: 'endereco', label: 'Endereço completo', wide: true }, { k: 'representante', label: 'Quem assina pela empresa' }, { k: 'representante_cpf', label: 'CPF de quem assina', type: 'cpf' }].map(f => field(f, c[f.k]))}</div><br>${errorBox}<button class="btn pri">Salvar empresa</button></form>
-      <div><section class="card">${tit('chave', 'Acessos ao sistema')}<ul class="list">${users.map(u => html`<li><div class="grow"><strong>${u.name}</strong><small>${u.email}</small></div>${u.id === me.user.id ? html`<span class="mute">Você</span>` : html`<button class="btn sm del" data-u="${u.id}">Remover</button>`}</li>`)}</ul><br><div class="row"><button class="btn" id="nu">${icon('mais')}Adicionar acesso</button><button class="btn" id="pw">${icon('chave')}Trocar minha senha</button></div></section>
-      <section class="card">${tit('email', 'Envio de e-mail')}<p>${me.mail ? 'Ativo. Os comunicados saem automaticamente.' : 'Desativado. Envie os links por WhatsApp ou ative no servidor (SMTP, arquivo .env).'}</p></section></div></div>`,
+      <div><section class="card">${tit('chave', 'Seu acesso')}<p>${me.user.name}${me.user.email ? html`<br><span class="mute">${me.user.email}</span>` : ''}</p><button class="btn" id="pw">${icon('chave')}Trocar minha senha</button>${me.admin ? html` <a class="btn" href="#/usuarios">${icon('colaboradores')}Usuários</a>` : html`<p class="mute"><br>Para criar ou bloquear acessos da equipe, fale com o administrador.</p>`}</section>
+      <section class="card">${tit('email', 'Envio de e-mail')}<p>${me.mail ? 'Ativo. Os comunicados saem automaticamente.' : 'Desativado. Envie os links por WhatsApp ou peça ao administrador para ativar.'}</p></section></div></div>`,
       () => {
         $('#co').onsubmit = async e => { e.preventDefault(); showErrors(e.target); try { me.company = await api('PUT', '/company', values(e.target)); reload('Empresa salva'); } catch (x) { showErrors($('#co'), x); } };
-        $('#nu').onclick = () => modal('Adicionar acesso', html`<div class="grid">${[{ k: 'name', label: 'Nome', wide: true }, { k: 'email', label: 'E-mail', type: 'email' }, { k: 'password', label: 'Senha provisória', type: 'password', ac: 'new-password', hint: 'Mínimo de 10 caracteres' }].map(f => field(f))}</div><p class="mute"><br>Esta pessoa verá todos os dados, inclusive salários e documentos.</p>`, { onOk: async b => { await api('POST', '/users', b); reload('Acesso criado'); } });
-        $('#pw').onclick = () => modal('Trocar minha senha', html`<div class="grid">${field({ k: 'current', label: 'Senha atual', type: 'password', ac: 'current-password' })}${field({ k: 'password', label: 'Nova senha', type: 'password', ac: 'new-password', hint: 'Mínimo de 10 caracteres' })}</div>`, { onOk: async b => { await api('POST', '/password', b); toast('Senha alterada'); } });
-        $$('[data-u]').forEach(b => b.onclick = () => { const u = users.find(x => x.id === +b.dataset.u); confirmBox('Remover acesso', `${u.name} não conseguirá mais entrar.`, 'Remover acesso', async () => { await api('DELETE', '/users/' + u.id); reload('Acesso removido'); }); });
+        $('#pw').onclick = senhaBox;
       }];
   },
 };
@@ -320,9 +326,9 @@ async function newAnnouncement() {
 async function announcementPage(id) {
   const a = await api('GET', '/announcements/' + id), R = a.recipients, link = r => `${base()}/comunicado/${r.token}`;
   const conf = R.filter(r => r.confirmed_at).length, unsent = R.filter(r => r.email && r.email_status !== 'enviado').length;
-  const ms = { enviado: 'Enviado', erro: 'Falhou', pendente: a.sending ? 'Enviando' : 'Não enviado' };
+  const ms = { enviado: 'Enviado', enviando: 'Enviando', erro: 'Falhou', pendente: 'Não enviado' };
   return [html`<div class="top"><div><h1>${a.title}</h1><span class="mute">Por ${a.author}, em ${dateTime(a.created_at)}. Para: ${a.audience}</span></div><div class="row noprint">${me.mail && unsent && !a.sending ? html`<button class="btn" id="rs">Reenviar e-mails pendentes</button>` : ''}<button class="btn" id="rf">${icon('giro')}Atualizar</button><button class="btn del" id="rm">${icon('lixo')}Excluir</button></div></div>
-    <section class="card body">${raw(renderText(a.body))}</section><section class="card scroll"><h2>${conf} de ${R.length} confirmaram a leitura</h2><table><thead><tr><th>Pessoa</th>${me.mail ? html`<th>E-mail</th>` : ''}<th>Leitura</th><th class="noprint">Enviar</th></tr></thead><tbody>${R.map((r, i) => html`<tr><td>${nome(r.name, r.department)}</td>${me.mail ? html`<td>${r.email ? ms[r.email_status] : 'Sem e-mail'}</td>` : ''}<td>${r.confirmed_at ? html`<span class="tag ok">Confirmou</span><small>${dateTime(r.confirmed_at)}</small>` : r.read_at ? html`<span class="tag warn">Abriu</span>` : html`<span class="tag off">Não abriu</span>`}</td><td class="noprint"><div class="row">${waBtn(r.phone, `Olá, ${first(r.name)}! Há um comunicado do RH para você: ${a.title}. Leia e confirme aqui: ${link(r)}`)}<button class="btn sm" data-c="${i}">${icon('copiar')}Copiar link</button></div></td></tr>`)}</tbody></table></section>`, () => {
+    <section class="card body">${raw(renderText(a.body))}</section><section class="card scroll"><h2>${conf} de ${R.length} confirmaram a leitura</h2><table><thead><tr><th>Pessoa</th>${me.mail ? html`<th>E-mail</th>` : ''}<th>Leitura</th><th class="noprint">Enviar</th></tr></thead><tbody>${R.map((r, i) => html`<tr><td>${nome(r.name, r.department)}</td>${me.mail ? html`<td>${r.email ? ms[r.email_status] : 'Sem e-mail'}</td>` : ''}<td>${r.confirmed_at ? html`<span class="tag ok">Confirmou</span><small>${dateTime(r.confirmed_at)}</small>${r.reply ? html`<q class="resp">${r.reply}</q>` : ''}` : r.read_at ? html`<span class="tag warn">Abriu</span>` : html`<span class="tag off">Não abriu</span>`}</td><td class="noprint"><div class="row">${waBtn(r.phone, `Olá, ${first(r.name)}! Há um comunicado do RH para você: ${a.title}. Leia e confirme aqui: ${link(r)}`)}<button class="btn sm" data-c="${i}">${icon('copiar')}Copiar link</button></div></td></tr>`)}</tbody></table></section>`, () => {
     $$('[data-c]').forEach(b => b.onclick = () => copy(link(R[b.dataset.c]))); $('#rf').onclick = () => reload();
     $('#rm').onclick = () => confirmBox('Excluir comunicado', 'Os links deixam de funcionar e o registro de quem leu será perdido.', 'Excluir comunicado', async () => { await api('DELETE', '/announcements/' + id); location.hash = '#/comunicados'; });
     if ($('#rs')) $('#rs').onclick = async () => { try { await api('POST', `/announcements/${id}/send`, {}); reload('Enviando'); } catch (e) { toast(e.message); } };
@@ -330,6 +336,84 @@ async function announcementPage(id) {
 }
 
 /* ---------- modelos ---------- */
+function agenda(emp) {
+  const t = s => s.replace(/[\\;,]/g, c => '\\' + c).replace(/\n/g, ' '), c = s => s.replace(/-/g, ''), stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gestao RH//PT-BR', ...emp.flatMap(e => { const d = nextAnnual(e.birth_date).date; return ['BEGIN:VEVENT', `UID:aniversario-${e.id}@gestao-rh`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${c(d)}`, `DTEND;VALUE=DATE:${c(addDays(d, 1))}`,
+    e.birth_date.endsWith('02-29') ? 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1' : 'RRULE:FREQ=YEARLY', `SUMMARY:Aniversário: ${t(e.name)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT']; }), 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/* ---------- usuários e senhas ---------- */
+const NOVA = { k: 'password', label: 'Nova senha', type: 'password', ac: 'new-password', hint: 'Mínimo de 10 caracteres' };
+// Trocar a senha encerra todas as sessões; por isso o sistema entra de novo com a nova.
+async function trocarSenha(b) { await api('POST', '/password', b); if (!demo) await entrar(me.user.email, b.password); me = await api('GET', '/me'); }
+const senhaBox = () => modal('Trocar minha senha', html`<div class="grid">${field({ k: 'current', label: 'Senha atual', type: 'password', ac: 'current-password' })}${field(NOVA)}</div>`, { ok: 'Trocar senha', onOk: async b => { await trocarSenha(b); toast('Senha alterada'); } });
+const gerarSenha = () => { const A = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return [...crypto.getRandomValues(new Uint32Array(14))].map(n => A[n % A.length]).join(''); };
+const PROVISORIA = () => ({ k: 'password', label: 'Senha provisória', hint: 'A pessoa troca no primeiro acesso.', ac: 'off', def: gerarSenha() });
+function entregar(titulo, u, password) {
+  const t = `Olá, ${first(u.name)}! Seu acesso à Gestão de RH:\n${location.href.split('#')[0]}\nE-mail: ${u.email}\nSenha provisória: ${password}\nVocê vai criar sua própria senha ao entrar.`;
+  const f = modal(titulo, html`<p>Copie e envie só para ${u.name}. Depois de fechar, a senha não aparece mais.</p><textarea readonly rows="6" aria-label="Dados de acesso">${raw('\n')}${t}</textarea><br><br><div class="row"><button type="button" class="btn pri" id="cp">${icon('copiar')}Copiar</button>${waBtn(u.phone, t)}</div>`);
+  $('#cp', f).onclick = async () => { try { await navigator.clipboard.writeText(t); toast('Copiado'); } catch { $('textarea', f).select(); } };
+}
+async function usuarioForm(u) {
+  const emps = await api('GET', '/companies'); let people = [];
+  const f = modal(u ? 'Editar usuário' : 'Novo usuário', html`<div class="grid">${[sel('role', 'Nível', [['gestor', 'Gestor'], ['funcionario', 'Funcionário'], ['master', 'Master']], { wide: true }), { k: 'company_id', label: 'Empresa', type: 'select', options: emps.map(c => [c.id, c.razao]) }, { k: 'employee_id', label: 'Colaborador', type: 'select', options: [] }, { k: 'name', label: 'Nome' }, { k: 'email', label: 'E-mail', type: 'email' }, ...(u ? [] : [PROVISORIA()])].map(x => field(x, u?.[x.k] ?? (x.k === 'company_id' ? me.companyId : undefined)))}</div><p class="mute" id="ex"></p>`, {
+    ok: u ? 'Salvar' : 'Criar acesso', onOk: async b => {
+      await api(u ? 'PUT' : 'POST', '/users' + (u ? '/' + u.id : ''), b); await reload(u ? 'Usuário salvo' : '');
+      if (!u) setTimeout(() => entregar('Acesso criado', { ...b, phone: people.find(e => e.id === +b.employee_id)?.phone }, b.password), 0);
+    } });
+  const E = f.elements, ex = { master: 'Vê todas as empresas, cria usuários e troca senhas.', gestor: 'Cuida de contratações, vagas, equipe, aniversários e comunicados da empresa. Vê salários e documentos.', funcionario: 'Vê e responde os comunicados que recebeu, os próprios dados e o próprio contrato.' };
+  const load = async () => {
+    const func = E.role.value === 'funcionario', id = E.company_id.value; $('[data-f=company_id]', f).hidden = E.role.value === 'master'; $('[data-f=employee_id]', f).hidden = !func; $('#ex', f).textContent = ex[E.role.value];
+    if (!func) return; const l = id ? await api('GET', `/companies/${id}/employees`) : []; if (id !== E.company_id.value) return; people = l;
+    E.employee_id.innerHTML = String(html`<option value="">${!id ? 'Escolha a empresa' : l.length ? 'Selecione' : 'Nenhum colaborador ativo'}</option>${l.map(e => html`<option value="${e.id}" ${e.id === u?.employee_id ? raw('selected') : ''}>${e.name}${e.role ? ', ' + e.role : ''}</option>`)}`);
+  };
+  E.role.onchange = E.company_id.onchange = () => load().catch(e => showErrors(f, e));
+  E.employee_id.onchange = () => { const e = people.find(x => x.id === +E.employee_id.value); if (e) { E.name.value = e.name; E.email.value = e.email || E.email.value; } };
+  E.role.onchange();
+}
+Object.assign(pages, {
+  async usuarios() {
+    const l = await api('GET', '/users');
+    return [html`<div class="top"><h1>Usuários</h1><div class="row"><button class="btn" id="pw">${icon('chave')}Trocar minha senha</button><button class="btn pri" id="nu">${icon('mais')}Novo usuário</button></div></div>
+      <div class="filters"><input id="q" type="search" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário"><select id="fe" aria-label="Empresa"><option value="">Todas as empresas</option>${uniq(l.map(u => u.company)).map(c => html`<option>${c}</option>`)}</select><select id="fn" aria-label="Nível"><option value="">Todos os níveis</option>${Object.entries(NIVEL).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select><span class="mute" id="n" role="status"></span></div><section class="card scroll" id="out"></section>`, () => {
+      const draw = () => {
+        const t = $('#q').value.toLowerCase(), f = l.filter(u => (!t || `${u.name} ${u.email}`.toLowerCase().includes(t)) && (!$('#fe').value || u.company === $('#fe').value) && (!$('#fn').value || u.role === $('#fn').value));
+        $('#n').textContent = plural(f.length, 'usuário', 'usuários');
+        $('#out').innerHTML = String(f.length ? html`<table><thead><tr><th>Usuário</th><th>Nível</th><th>Empresa</th><th>Situação</th><th></th></tr></thead><tbody>${f.map(u => html`<tr><td>${nome(u.name, u.email)}</td><td><span class="tag">${NIVEL[u.role]}</span></td><td>${u.company || 'Todas'}</td><td><span class="tag ${u.blocked ? 'bad' : u.must_change ? 'warn' : 'ok'}">${u.blocked ? 'Bloqueado' : u.must_change ? 'Senha provisória' : 'Ativo'}</span></td><td><div class="row acoes"><button class="btn sm" data-ed="${u.id}">${icon('editar')}Editar</button>${u.id === me.user.id ? html`<span class="mute">Você</span>` : html`<button class="btn sm" data-se="${u.id}">${icon('chave')}Nova senha</button><button class="btn sm ${u.blocked ? '' : 'del'}" data-bl="${u.id}">${icon(u.blocked ? 'ok' : 'cancelar')}${u.blocked ? 'Desbloquear' : 'Bloquear'}</button>`}</div></td></tr>`)}</tbody></table>` : empty('Nenhum usuário encontrado.'));
+        const on = (k, fn) => $$(`[data-${k}]`).forEach(b => b.onclick = () => Promise.resolve(fn(l.find(u => u.id === b.dataset[k]))).catch(e => toast(e.message)));
+        on('ed', usuarioForm);
+        on('se', u => modal('Nova senha', html`<p>A senha atual de ${u.name} deixa de funcionar e as sessões abertas são encerradas.</p><div class="grid">${field(PROVISORIA())}</div>`, { ok: 'Trocar senha', onOk: async b => { await api('POST', `/users/${u.id}/password`, b); await reload(); setTimeout(() => entregar('Senha trocada', u, b.password), 0); } }));
+        on('bl', u => confirmBox(u.blocked ? 'Desbloquear acesso' : 'Bloquear acesso', u.blocked ? `${u.name} volta a entrar com a senha que já tinha.` : `${u.name} sai do sistema agora e não consegue mais entrar. Os dados ficam guardados.`, u.blocked ? 'Desbloquear' : 'Bloquear', async () => { await api('POST', `/users/${u.id}/block`, { blocked: !u.blocked }); reload(u.blocked ? 'Acesso liberado' : 'Acesso bloqueado'); }));
+      };
+      draw(); $('#q').oninput = $('#fe').onchange = $('#fn').onchange = draw; $('#nu').onclick = () => usuarioForm().catch(e => toast(e.message)); $('#pw').onclick = senhaBox;
+    }];
+  },
+
+  /* ----- área do funcionário ----- */
+  async meus(id) {
+    if (id) {
+      const a = await api('GET', '/portal/announcements/' + id);
+      return [html`<div class="top"><div><h1>${a.title}</h1><span class="mute">Por ${a.author}, em ${dateTime(a.created_at)}</span></div><a class="btn" href="#/meus">${icon('voltar')}Voltar</a></div><section class="card body">${raw(renderText(a.body))}</section>
+        ${a.confirmed_at ? html`<div class="note ok">Leitura confirmada em ${dateTime(a.confirmed_at)}.${a.reply ? html`<br>Sua resposta: ${a.reply}` : ''}</div>` : html`<form class="card" id="cf" novalidate>${field(REPLY)}<br>${errorBox}<button class="btn pri">${icon('ok')}Li e estou ciente</button></form>`}`, () => {
+        if ($('#cf')) $('#cf').onsubmit = async e => { e.preventDefault(); const f = e.target, b = $('.pri', f); b.disabled = true; showErrors(f); try { await api('POST', '/portal/announcements/' + id, values(f)); reload('Leitura confirmada'); } catch (x) { showErrors(f, x); b.disabled = false; } };
+      }];
+    }
+    const { employee: e, announcements: l } = await api('GET', '/portal'), falta = l.filter(a => !a.confirmed_at).length;
+    return html`<div class="top"><h1>Olá, ${first(e.name)}</h1></div>${falta ? html`<div class="note">${plural(falta, 'comunicado espera', 'comunicados esperam')} sua confirmação.</div>` : ''}
+      <section class="card">${tit('comunicados', 'Comunicados')}${l.length ? html`<ul class="list">${l.map(a => html`<li><a class="grow" href="#/meus/${a.id}"><strong>${a.title}</strong><small>${dateTime(a.created_at)}</small></a><span class="tag ${a.confirmed_at ? 'ok' : a.read_at ? 'warn' : 'bad'}">${a.confirmed_at ? 'Confirmado' : a.read_at ? 'Falta confirmar' : 'Novo'}</span></li>`)}</ul>` : empty('Nenhum comunicado por enquanto.')}</section>`;
+  },
+  async meusdados() {
+    const { employee: e } = await api('GET', '/portal'), dl = l => html`<dl>${l.filter(x => x[1]).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+    return [html`<div class="top"><h1>Meus dados</h1><button class="btn" id="pw">${icon('chave')}Trocar minha senha</button></div><div class="note">Algo errado ou desatualizado? Avise o RH.</div>
+      <div class="cols"><section class="card">${tit('contratacoes', 'Vínculo')}${dl([['Cargo', e.role], ['Setor', e.department], ['Tipo', e.contract_type], ['Admissão', fmtDate(e.hired_at)]])}</section>
+      <section class="card">${tit('pessoa', 'Cadastro')}${dl(sectionsFor(e.contract_type).flatMap(s => s.fields).map(f => [f.label, f.type === 'date' ? fmtDate(e.data[f.k]) : e.data[f.k]]))}</section></div>`, () => { $('#pw').onclick = senhaBox; }];
+  },
+  async meucontrato() {
+    const { employee: e, contract: c } = await api('GET', '/portal');
+    return [html`<div class="top noprint"><h1>Meu contrato</h1>${c ? html`<button class="btn" id="pr">${icon('imprimir')}Imprimir ou salvar PDF</button>` : ''}</div>${c ? html`<section class="card mat">${paper(c.text, c.signature, c.hash, [me.company.razao, e.name])}</section>` : html`<section class="card">${empty('Seu contrato não está neste sistema. Peça uma cópia ao RH.')}</section>`}`, () => { if (c) $('#pr').onclick = () => print(); }];
+  },
+});
+
 const SAMPLE = [{ nome: 'Maria de Souza Lima', cpf: '529.982.247-25', nascimento: '1994-05-12', rg: '12.345.678-9', rg_orgao: 'SSP/SP', estado_civil: 'Solteiro(a)', nacionalidade: 'Brasileira', naturalidade: 'Campinas/SP', nome_mae: 'Ana de Souza', email: 'maria@exemplo.com', telefone: '(11) 98888-7777', cep: '01001-000', logradouro: 'Rua Exemplo', numero: '100', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP', razao_social: 'Maria Lima Serviços Ltda', cnpj: '11.222.333/0001-81' }, { role: 'Analista', department: 'Financeiro', salary: 3500, start_date: today(), workload: 'segunda a sexta, das 8h às 17h48', workplace: 'sede da empresa', trial_days: 45 }];
 function templatePage(t) {
   return [html`<div class="top"><h1>${t ? t.name : 'Novo modelo'}</h1><div class="row">${t ? html`<button class="btn del" id="rm">${icon('lixo')}Excluir modelo</button>` : ''}<button class="btn" id="pv">${icon('olho')}Ver exemplo</button></div></div><form class="card editor" id="tp" novalidate><div><div class="grid">${field({ k: 'name', label: 'Nome do modelo' }, t?.name)}${field(sel('contract_type', 'Vínculo', CONTRACT_TYPES), t?.contract_type)}
@@ -344,41 +428,58 @@ function templatePage(t) {
 }
 
 /* ---------- entrada e navegação ---------- */
-function auth(code) {
-  const setup = me.needsSetup;
-  app.innerHTML = String(html`<div class="auth"><form novalidate><h1>${setup ? 'Criar primeiro acesso' : 'Gestão de RH'}</h1>${setup ? html`${field({ k: 'code', label: 'Código de instalação', hint: 'Aparece no terminal onde o sistema foi iniciado.' }, code)}${field({ k: 'name', label: 'Seu nome', ac: 'name' })}` : ''}${field({ k: 'email', label: 'E-mail', type: 'email', ac: 'username' })}${field({ k: 'password', label: 'Senha', type: 'password', ac: setup ? 'new-password' : 'current-password', hint: setup ? 'Mínimo de 10 caracteres' : '' })}${errorBox}<button class="btn pri">${setup ? 'Criar acesso' : 'Entrar'}</button></form></div>`);
-  $('form', app).onsubmit = async e => { e.preventDefault(); const f = e.target; showErrors(f); try { await api('POST', setup ? '/setup' : '/login', values(f)); me = await api('GET', '/me'); if (setup) location.hash = '#/ajustes'; route(); } catch (x) { showErrors(f, x); } };
+function auth(aviso) {
+  document.title = 'Entrar - Gestão de RH';
+  app.innerHTML = String(html`<div class="auth"><form novalidate><h1>Gestão de RH</h1>${field({ k: 'email', label: 'E-mail', type: 'email', ac: 'username' })}${field({ k: 'password', label: 'Senha', type: 'password', ac: 'current-password' })}${errorBox}<button class="btn pri">Entrar</button><p class="mute">Esqueceu a senha? Peça uma nova ao administrador.</p></form></div>`);
+  const f = $('form', app); if (aviso) showErrors(f, new Error(aviso));
+  f.onsubmit = async e => { e.preventDefault(); const b = $('.pri', f), v = values(f); showErrors(f); if (!v.email.trim() || !v.password) return showErrors(f, new Error('Preencha e-mail e senha')); b.disabled = true; try { await entrar(v.email, v.password); await carregar(); location.hash = '#/'; route(); } catch (x) { if (x.status === 403) await sair(); showErrors(f, x); } finally { b.disabled = false; } };
+}
+function primeiraSenha() {
+  document.title = 'Criar senha - Gestão de RH';
+  app.innerHTML = String(html`<div class="auth"><form novalidate><h1>Crie sua senha</h1><p>Olá, ${first(me.user.name)}! A senha que você recebeu é provisória.</p>${field(NOVA)}${field({ k: 'again', label: 'Repita a nova senha', type: 'password', ac: 'new-password' })}${errorBox}<button class="btn pri">Salvar e continuar</button></form></div>`);
+  const f = $('form', app); f.onsubmit = async e => { e.preventDefault(); const b = $('.pri', f), v = values(f); showErrors(f); if (v.password !== v.again) return showErrors(f, Object.assign(new Error('As senhas não são iguais'), { fields: { again: 'Digite a mesma senha' } })); b.disabled = true; try { await trocarSenha({ password: v.password }); route(); } catch (x) { showErrors(f, x); } finally { b.disabled = false; } };
+}
+let motivo = '';
+/** Quem está usando. Sessão vencida, bloqueio ou suspensão levam de volta ao login. */
+async function carregar() {
+  if (!temSessao()) { me = {}; return; }
+  try { me = await api('GET', '/me'); } catch (e) { if (e.status !== 401 && e.status !== 403) throw e; me = {}; motivo = e.message; esquecer(); if (e.status === 403) throw e; }
 }
 let moved = false; // na primeira tela o foco fica onde o navegador colocou
 async function route() {
   const my = ++view, [name = '', ...args] = location.hash.replace(/^#\/?/, '').split('/');
-  if (!me.user) return auth(name === 'instalar' ? args[0] : '');
-  let page = Object.hasOwn(pages, name) ? name : '';
-  if (page === 'clientes' && !me.admin) page = '';
-  if (me.admin && !me.companyId) page = 'clientes';
+  if (!me.user) { const m = motivo; motivo = ''; return auth(m); }
+  if (me.mustChange) return primeiraSenha();
+  const func = me.user.role === 'funcionario', menu = func ? NAV_F : NAV, master = ['clientes', 'usuarios'];
+  let page = menu.some(n => n[0] === name) || (me.admin && master.includes(name)) ? name : menu[0][0];
+  if (me.admin && !me.companyId && page !== 'usuarios') page = 'clientes';
   const wait = setTimeout(() => document.body.classList.add('loading'), 150);
   try {
     const r = await pages[page](...args); if (my !== view) return;
     const [body, after] = Array.isArray(r) ? r : [r];
-    document.title = `${NAV.find(n => n[0] === page)?.[1] || 'Empresas clientes'} - Gestão de RH`;
+    document.title = `${menu.find(n => n[0] === page)?.[1] || (page === 'usuarios' ? 'Usuários' : 'Empresas clientes')} - Gestão de RH`;
     const same = app.dataset.at === location.hash; app.dataset.at = location.hash;
-    const nav = me.admin && !me.companyId ? [] : NAV, groups = [...new Set(nav.map(n => n[2]))];
+    const nav = me.admin && !me.companyId ? [] : menu, groups = [...new Set(nav.map(n => n[2]))];
     document.body.classList.remove('navopen');
     app.innerHTML = String(html`<a class="skip" href="#conteudo" id="skip">Ir para o conteúdo</a><div class="shell"><div class="mob"><button id="mb" aria-label="Abrir menu" aria-expanded="false" aria-controls="side">${icon('menu')}</button><span>${me.company.razao || 'Gestão de RH'}</span></div><div class="veil" id="veil"></div>
-      <aside class="side" id="side"><button class="shut" id="mx" aria-label="Fechar menu">${icon('fechar')}</button>${me.admin ? html`<div class="admin">${navLink('clientes', 'Empresas clientes', page)}${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}
-      ${groups.map(g => html`${g ? html`<div class="sec">${g}</div>` : ''}<nav aria-label="${g || 'Principal'}">${nav.filter(n => n[2] === g).map(([k, l]) => navLink(k, l, page))}</nav>`)}<div class="who"><span class="grow">${me.user.name}</span><button id="out-btn">${icon('sair')}Sair</button></div></aside><main class="page" id="conteudo">${body}</main></div>`);
-    const menu = on => { document.body.classList.toggle('navopen', on); $('#mb').setAttribute('aria-expanded', on); $(on ? '#mx' : '#mb').focus(); };
-    $('#mb').onclick = () => menu(true); $('#mx').onclick = $('#veil').onclick = () => menu(false); $('#side').onkeydown = e => { if (e.key === 'Escape' && document.body.classList.contains('navopen')) menu(false); };
+      <aside class="side" id="side"><button class="shut" id="mx" aria-label="Fechar menu">${icon('fechar')}</button>${me.admin ? html`<div class="admin">${navLink('clientes', 'Empresas clientes', page)}${navLink('usuarios', 'Usuários', page, 'chave')}${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}
+      ${groups.map(g => html`${g ? html`<div class="sec">${g}</div>` : ''}<nav aria-label="${g || 'Principal'}">${nav.filter(n => n[2] === g).map(([k, l, , ic]) => navLink(k, l, page, ic))}</nav>`)}<div class="who"><span class="grow">${me.user.name}</span><button id="out-btn">${icon('sair')}Sair</button></div></aside><main class="page" id="conteudo">${body}</main></div>`);
+    const abre = on => { document.body.classList.toggle('navopen', on); $('#mb').setAttribute('aria-expanded', on); $(on ? '#mx' : '#mb').focus(); };
+    $('#mb').onclick = () => abre(true); $('#mx').onclick = $('#veil').onclick = () => abre(false); $('#side').onkeydown = e => { if (e.key === 'Escape' && document.body.classList.contains('navopen')) abre(false); };
     const h1 = $('main h1'); if (h1) h1.tabIndex = -1; $('#skip').onclick = e => { e.preventDefault(); h1?.focus(); };
-    $('#out-btn').onclick = async () => { try { await api('POST', '/logout', {}); me = await api('GET', '/me'); route(); } catch (e) { toast(e.message); } };
+    $('#out-btn').onclick = async () => { if (demo) return toast('A saída não faz parte da demonstração'); await sair(); me = {}; location.hash = '#/'; route(); };
     if ($('#sw')) $('#sw').onchange = async e => { await enter(+e.target.value); if (/^#\/?$/.test(location.hash)) route(); else location.hash = '#/'; };
     after?.(); if (!same) { scrollTo(0, 0); if (moved) h1?.focus({ preventScroll: true }); } moved = true;
   } catch (e) {
     if (my !== view) return;
-    if (e.status === 401) { me = await api('GET', '/me'); return route(); }
+    if (e.status === 401 || e.status === 403) { try { await carregar(); } catch { /* o motivo aparece no login */ } if (!me.user) return route(); }
     console.error(e); app.innerHTML = String(html`<div class="auth"><form><h1>Algo deu errado</h1><p>${e.message}</p><a class="btn pri" href="./">Voltar ao início</a></form></div>`);
   } finally { clearTimeout(wait); if (my === view) document.body.classList.remove('loading'); }
 }
 addEventListener('hashchange', () => { if (dlg.open) dlg.close(); route(); });
-me = await api('GET', '/me'); route();
 export const refresh = async () => { me = await api('GET', '/me'); };
+if (!demo && !conectado) location.replace('demo/'); // sem Supabase configurado, só há a demonstração
+else {
+  try { await carregar(); route(); }
+  catch (e) { if (motivo) route(); else app.innerHTML = String(html`<div class="auth"><form><h1>Não foi possível abrir</h1><p>${e.message}</p><button class="btn pri">Tentar de novo</button></form></div>`); }
+}

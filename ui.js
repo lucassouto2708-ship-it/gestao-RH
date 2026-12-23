@@ -1,4 +1,5 @@
 import { MASKS, esc, renderText, fmtDate } from './shared.js';
+import { chamar } from './nuvem.js';
 
 class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 export const raw = s => new Raw(s);
@@ -9,10 +10,7 @@ export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 export async function api(method, path, body) {
-  let r;
-  try { r = await fetch('/api' + path, { method, headers: body !== undefined ? { 'Content-Type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined }); }
-  catch { throw new Error('Sem conexão com o servidor. Verifique a internet e tente de novo.'); }
-  const j = await r.json().catch(() => ({}));
+  const r = await chamar(method, path, body), j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Não foi possível concluir'), { status: r.status, fields: j.fields });
   return j;
 }
@@ -54,6 +52,11 @@ document.addEventListener('input', e => {
   if (end) e.target.value = MASKS[m](e.target.value);
 });
 document.addEventListener('focusout', e => { const m = e.target.dataset?.mask; if (m) e.target.value = MASKS[m](e.target.value); });
+
+/** Baixa um arquivo montado no navegador. */
+export function baixar(nome, tipo, texto) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([texto], { type: tipo })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+/** Campos que começam com = + - @ ganham um apóstrofo para o Excel não tratar como fórmula. */
+export const csv = (head, rows) => '\ufeff' + [head, ...rows].map(r => r.map(v => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(';')).join('\r\n');
 
 export const dateTime = s => s ? new Date(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }) : '';
 export const paper = (text, sig, hash, parties) => html`<div class="paper">${raw(renderText(text))}
