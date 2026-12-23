@@ -27,20 +27,20 @@ function admission(a, edit) {
     }); };
   } else if (a.status === 'aguardando_assinatura') {
     show(html`${head(a.company)}${steps(1)}<h1>Leia e assine o contrato</h1><p>Se algum dado estiver errado, <button class="link" id="fix">corrija seus dados</button> antes de assinar.</p>
-      <div class="card">${paper(a.contract, null, a.contract_hash, [a.company, a.data.nome])}</div>
+      <div class="card mat">${paper(a.contract, null, a.contract_hash, [a.company, a.data.nome])}</div>
       <form class="card noprint" novalidate><h2>Assinatura eletrônica</h2><label class="check"><input type="checkbox" name="agree"><span>Li o contrato e concordo com todas as cláusulas.</span></label><br>
       ${field({ k: 'sign_name', label: 'Digite seu nome completo', wide: true, hint: 'Vamos registrar seu nome, CPF, a data, a hora e o endereço IP.' })}<br>${errorBox}<button class="btn pri">Assinar contrato</button></form>`);
     $('#fix').onclick = () => admission(a, true);
     $('form').onsubmit = e => { e.preventDefault(); busy(e.target, async () => { const v = values(e.target); admission(await api('POST', url + '/sign', { name: v.sign_name, agree: v.agree === 'on', hash: a.contract_hash })); }); };
   } else {
     show(html`${head(a.company)}${steps(3)}<div class="noprint"><h1>Contrato assinado</h1><p>O RH já recebeu. Guarde uma cópia: na janela de impressão, escolha “Salvar como PDF”.</p><p><button class="btn pri" id="pr">Imprimir ou salvar PDF</button></p></div>
-      <div class="card">${paper(a.contract, a.signature, a.contract_hash, [a.company, a.signature?.name || a.name])}</div>`);
+      <div class="card mat">${paper(a.contract, a.signature, a.contract_hash, [a.company, a.signature?.name || a.name])}</div>`);
     $('#pr').onclick = () => print();
   }
 }
 function announcement(a) {
   document.title = a.title;
-  show(html`${head(a.company)}<article class="card"><h1>${a.title}</h1><p class="mute">Para ${a.name}, em ${dateTime(a.created_at)}</p><div class="body">${raw(renderText(a.body))}</div></article>
+  show(html`${head(a.company)}<article><h1>${a.title}</h1><p class="mute">Para ${a.name}, em ${dateTime(a.created_at)}</p><div class="body">${raw(renderText(a.body))}</div></article>
     ${a.confirmed_at ? html`<div class="note ok">Leitura confirmada em ${dateTime(a.confirmed_at)}.</div>` : html`<form>${errorBox}<button class="btn pri">Li e estou ciente</button></form>`}`);
   if (!a.confirmed_at) $('form').onsubmit = e => { e.preventDefault(); busy(e.target, async () => { await api('POST', '/public/announcement/' + token, {}); announcement({ ...a, confirmed_at: new Date().toISOString() }); }); };
 }
