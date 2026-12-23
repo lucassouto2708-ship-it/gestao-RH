@@ -1,41 +1,70 @@
 # Gestão de RH
 
-Comunicados com confirmação de leitura, relatório de vagas, aniversários e contratação por link ou preenchida pelo RH.
+Contratação por link ou preenchida pelo RH, vagas, comunicados com confirmação de leitura, aniversários e painel de indicadores, para várias empresas clientes.
 
-## Rodar no computador
+O site é estático (GitHub Pages) e os dados ficam no **Supabase**.
 
-Precisa do Node.js 22.13 ou mais novo (https://nodejs.org).
+| Nível | O que faz |
+|---|---|
+| **Master** | Vê todas as empresas, cadastra clientes, cria usuários, troca senhas e bloqueia acessos |
+| **Gestor** | Contratações, links, vagas, equipe, aniversários e comunicados da própria empresa |
+| **Funcionário** | Vê e responde os comunicados que recebeu, os próprios dados e o próprio contrato |
+
+## Colocar para funcionar
+
+### 1. Criar o projeto
+Em https://supabase.com, **New project**. Escolha a região **South America (São Paulo)**.
+
+### 2. Criar o seu usuário (master)
+**Authentication > Users > Add user > Create new user**. Use seu e-mail e uma senha forte, com **Auto Confirm User** marcado. O primeiro usuário vira o master.
+
+### 3. Fechar o cadastro público
+**Authentication > Sign In / Providers**: desligue **Allow new users to sign up**. Os outros usuários são criados por você, dentro do sistema.
+
+### 4. Criar o banco
+**SQL Editor > New query**: cole todo o conteúdo de [`supabase/schema.sql`](supabase/schema.sql) e clique em **Run**. No fim deve aparecer o seu e-mail como `master`.
+
+### 5. Publicar a função
+1. **Edge Functions > Deploy a new function > Via Editor**.
+2. Nome: **`api`** (exatamente assim).
+3. Apague o exemplo e cole todo o conteúdo de [`supabase/functions/api/index.ts`](supabase/functions/api/index.ts). Clique em **Deploy function**.
+4. Nos detalhes da função, **desligue a verificação de JWT** ("Verify JWT with legacy secret"). A própria função confere quem está pedindo, e os links de contratação precisam abrir sem login.
+
+### 6. Ligar o site
+Em **Project Settings > API Keys**, copie a URL do projeto e a **Publishable key** (`sb_publishable_...`) para [`public/config.js`](public/config.js) e publique o site. Enquanto esse arquivo estiver vazio, o endereço abre a demonstração.
+
+**Nunca** coloque a **Secret key** (`sb_secret_...`) no site ou no repositório.
+
+### 7. E-mail (opcional)
+Sem isto, os links são enviados por WhatsApp ou copiados. Para enviar por e-mail, em **Edge Functions > Secrets**: `SITE_URL` (endereço do site), `SMTP_HOST`, `SMTP_PORT` (`465`), `SMTP_USER`, `SMTP_PASS` e `SMTP_FROM`.
+
+## Como os dados são protegidos
+
+- O site nunca grava direto no banco. Tudo passa pela função `api`, que confere o nível e a empresa de quem pediu.
+- As regras do banco (RLS) só deixam o gestor ler a própria empresa, mesmo que alguém tente acessar por fora do site.
+- Bloquear uma pessoa ou suspender uma empresa vale na hora.
+- O sistema guarda CPF, endereço e salário. Use senhas fortes, ative a verificação em duas etapas na sua conta do Supabase e mantenha os backups do projeto em dia.
+
+## Limites
+
+- Os modelos de contrato são um ponto de partida e precisam de revisão jurídica.
+- A assinatura pelo link é uma assinatura eletrônica simples: registra nome digitado, CPF, data, hora, IP e o código do documento. Não usa certificado ICP-Brasil. A assinatura da empresa é feita na via impressa.
+- O sistema não envia dados ao eSocial.
+
+## Desenvolvimento
+
+`public/` é o site, `demo/` é a demonstração e `supabase/src/` é o código da função. Depois de alterar `supabase/src/` ou `public/shared.js`, gere o arquivo da função e publique de novo:
 
 ```bash
 npm install
 ```
 
 ```bash
-npm start
+npm run build
 ```
-
-No primeiro início, o terminal mostra um endereço para criar seu usuário. Depois, preencha os dados da empresa em **Ajustes**.
-
-## Colocar na internet
-
-Os links só abrem no celular de outras pessoas quando o sistema está em um servidor com **HTTPS**. Há um `Dockerfile` pronto. No servidor:
-
-1. Copie `.env.example` para `.env` (ou configure as mesmas variáveis no painel da hospedagem).
-2. Defina `BASE_URL` com o endereço público, por exemplo `https://rh.suaempresa.com.br`.
-3. Defina `TRUST_PROXY=1` se houver um proxy na frente. É o que registra o IP correto na assinatura.
-4. Guarde `DATA_DIR` em disco permanente. Sem isso, os dados somem a cada atualização.
-5. Preencha as linhas `SMTP_` para enviar por e-mail.
-
-## Cuidados
-
-- O banco (`rh.sqlite`, em `DATA_DIR`) tem dados pessoais e salários. Restrinja o acesso e faça backup com o sistema parado, copiando a pasta inteira.
-- Todos os usuários do sistema veem tudo; não há níveis de permissão.
-- Os modelos de contrato são um ponto de partida e precisam de revisão jurídica.
-- A assinatura pelo link é uma assinatura eletrônica simples: registra nome digitado, CPF, data, hora, IP e o código do documento. Não usa certificado ICP-Brasil. A assinatura da empresa é feita na via impressa.
-- O sistema não envia dados ao eSocial.
-
-## Testes
 
 ```bash
 npm test
 ```
+
+`npm run test:banco` testa o banco e a função em um Supabase **local** e vazio (variáveis `SB_URL`, `SB_ANON` e `SB_SERVICE`).

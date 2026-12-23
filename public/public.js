@@ -1,5 +1,6 @@
 import { sectionsFor, cleanPerson, money, renderText } from './shared.js';
 import { html, raw, $ as find, api, field, values, showErrors, errorBox, paper, fmtDate, dateTime } from './ui.js';
+export const REPLY = { k: 'reply', label: 'Resposta para o RH', type: 'textarea', rows: 3, opt: true };
 let app, token, url;
 const $ = (s, r = app) => find(s, r);
 const show = h => { app.innerHTML = String(h); scrollTo(0, 0); };
@@ -41,12 +42,13 @@ function admission(a, edit) {
 function announcement(a) {
   document.title = a.title;
   show(html`${head(a.company)}<article><h1>${a.title}</h1><p class="mute">Para ${a.name}, em ${dateTime(a.created_at)}</p><div class="body">${raw(renderText(a.body))}</div></article>
-    ${a.confirmed_at ? html`<div class="note ok">Leitura confirmada em ${dateTime(a.confirmed_at)}.</div>` : html`<form>${errorBox}<button class="btn pri">Li e estou ciente</button></form>`}`);
-  if (!a.confirmed_at) $('form').onsubmit = e => { e.preventDefault(); busy(e.target, async () => { await api('POST', '/public/announcement/' + token, {}); announcement({ ...a, confirmed_at: new Date().toISOString() }); }); };
+    ${a.confirmed_at ? html`<div class="note ok">Leitura confirmada em ${dateTime(a.confirmed_at)}.${a.reply ? html`<br>Sua resposta: ${a.reply}` : ''}</div>` : html`<form>${field(REPLY)}<br>${errorBox}<button class="btn pri">Li e estou ciente</button></form>`}`);
+  if (!a.confirmed_at) $('form').onsubmit = e => { e.preventDefault(); busy(e.target, async () => { const reply = values(e.target).reply.trim(); await api('POST', '/public/announcement/' + token, { reply }); announcement({ ...a, reply, confirmed_at: new Date().toISOString() }); }); };
 }
 export async function mount(root, kind, tk) {
   app = root; token = tk; url = '/public/admission/' + tk;
   try { if (kind === 'admissao') admission(await api('GET', url)); else announcement(await api('GET', '/public/announcement/' + tk)); } catch (e) { fail(e); }
 }
-const at = /^\/(admissao|comunicado)\/([\w-]+)$/.exec(location.pathname);
-if (at) mount(find('#app'), at[1], at[2]);
+const at = () => /^#\/(admissao|comunicado)\/([\w-]+)$/.exec(location.hash);
+const abrir = () => { const a = at(); if (a) mount(find('#app'), a[1], a[2]); else { app = find('#app'); fail(new Error('Este link está incompleto. Copie o endereço inteiro que você recebeu.')); } };
+if (/\/link(\.html)?$/.test(location.pathname)) { abrir(); addEventListener('hashchange', abrir); }

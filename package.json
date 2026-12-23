@@ -1,16 +1,17 @@
 {
   "name": "gestao-rh",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server.js",
-    "test": "node --disable-warning=ExperimentalWarning --test"
+    "build": "node supabase/build.mjs",
+    "test": "node --test test/regras.test.js",
+    "test:banco": "node --test test/banco.test.js"
   },
-  "dependencies": {
-    "nodemailer": "^11.1.0"
+  "devDependencies": {
+    "esbuild": "^0.28.0"
   }
 }
