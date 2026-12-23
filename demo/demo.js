@@ -14,6 +14,12 @@ function mkCompany(razao, cnpj, cidade, person, people, vacs) {
   c.vac = vacs.map(([title, department, quantity, priority, op, dl, salary]) => ({ id: nid(), title, department, quantity, priority, contract_type: 'CLT', reason: 'Aumento de quadro', salary, opened_at: iso(op), deadline: dl == null ? null : iso(dl), status: 'Aberta', notes: '' }));
   return c;
 }
+// Equipe com entradas e saídas nos últimos anos. [cargo, setor, salário, meses atrás em que entrou, meses atrás em que saiu]
+function historico(c, linhas) {
+  const N = 'Ana Lima,Bruno Reis,Célia Matos,Davi Porto,Eva Rangel,Flávio Couto,Gil Santana,Helena Braga,Igor Pires,Joana Melo,Kleber Dutra,Lara Pinto,Mário Sales,Nina Barros,Otávio Luz,Paula Neri,Rui Castro,Sara Vidal,Tito Moraes,Úrsula Paz,Vítor Leal,Wanda Cruz,Yara Campos,Zeca Franco'.split(',');
+  linhas.forEach(([role, department, salary, entrou, saiu], i) => { const nome = N[i % N.length], hired_at = iso(-entrou * 30 - i % 9), left_at = saiu == null ? null : iso(-saiu * 30 - i % 5), birth_date = iso(38 + i * 13, 1976 + i * 5 % 27), email = `equipe${i + 1}@exemplo.com`, phone = '(11) 90000-0000';
+    c.emp.push({ id: nid(), name: nome, email, phone, birth_date, cpf: '', department, role, contract_type: i % 9 === 4 ? 'Aprendiz' : i % 11 === 7 ? 'PJ' : 'CLT', salary, hired_at, status: left_at ? 'Desligado' : 'Ativo', left_at, data: { nome, email, telefone: phone, nascimento: birth_date } }); });
+}
 const DB = [
   mkCompany('Padaria Trigo Bom Ltda', '11.222.333/0001-81', 'São Paulo/SP', 'Sônia Ribeiro', [['Carla Nunes', 'Atendimento', 'Atendente', 0, 2100], ['Diego Rocha', 'Produção', 'Padeiro', 4, 3200], ['Elisa Prado', 'Produção', 'Confeiteira', 12, 3400], ['Fábio Teles', 'Administrativo', 'Assistente', 90, 2600], ['Gabriela Moura', 'Atendimento', 'Gerente de loja', 200, 4800], ['Hugo Lins', 'Produção', 'Auxiliar', 27, 1950]], [['Padeiro(a)', 'Produção', 2, 'Alta', -40, -3, 3200], ['Atendente', 'Atendimento', 3, 'Média', -12, 30, 2100], ['Assistente financeiro', 'Administrativo', 1, 'Baixa', -5, null, 2800]]),
   mkCompany('Clínica Vida Leve S/S', '12.ABC.345/01DE-35', 'Campinas/SP', 'Paulo Freitas', [['Ivo Martins', 'Recepção', 'Recepcionista', 2, 2300], ['Júlia Porto', 'Enfermagem', 'Enfermeira', 45, 5200], ['Kátia Souza', 'Enfermagem', 'Técnica', 19, 3100]], [['Técnico(a) de enfermagem', 'Enfermagem', 2, 'Alta', -20, 10, 3100]]),
@@ -45,9 +51,15 @@ function announce(c, b, author) {
   c.ann.unshift(a); return a;
 }
 const saveEmp = (c, b, e) => { const type = b.contract_type || 'CLT', d = person(b.data, type, { minimal: true, needCpf: false }), status = b.status || 'Ativo'; if (status === 'Ativo' && d.cpf && c.emp.some(x => x !== e && x.cpf === d.cpf && x.status === 'Ativo')) fail('Já existe um colaborador ativo com esse CPF', 409, { cpf: 'CPF já cadastrado' }); const n = { name: d.nome, email: d.email, phone: d.telefone, birth_date: d.nascimento || null, cpf: d.cpf, department: b.department || '', role: b.role || '', contract_type: type, salary: num(b.salary, 'salário'), hired_at: b.hired_at || null, status, left_at: status === 'Ativo' ? null : b.left_at || T, data: { ...e?.data, ...d } }; if (e) Object.assign(e, n); else c.emp.push(e = { id: nid(), ...n }); return e; };
+{ const A = ['Atendente', 'Atendimento', 2100], P = ['Padeiro', 'Produção', 3200], X = ['Auxiliar', 'Produção', 1950], F = ['Confeiteira', 'Produção', 3400], D = ['Assistente', 'Administrativo', 2600], E = ['Entregador', 'Logística', 2200], M = ['Estoquista', 'Logística', 2300];
+  historico(DB[0], [[...A, 1], [...A, 2], [...P, 3], [...E, 4], [...X, 4], [...A, 5, 1], [...M, 7], [...F, 8], [...A, 9], [...X, 10, 3], [...E, 11], [...P, 14], [...D, 15, 6], [...A, 17, 8], [...X, 19], [...M, 21, 13], [...A, 23], [...P, 26, 15], [...E, 28, 10], [...A, 30], [...X, 33, 20]]);
+  historico(DB[1], [['Enfermeira', 'Enfermagem', 5200, 3], ['Técnica', 'Enfermagem', 3100, 7], ['Recepcionista', 'Recepção', 2300, 9, 2], ['Médico', 'Clínico', 12000, 16], ['Técnica', 'Enfermagem', 3100, 20]]);
+  historico(DB[2], [['Motorista', 'Operação', 3600, 2], ['Motorista', 'Operação', 3600, 5], ['Mecânico', 'Oficina', 3900, 8], ['Motorista', 'Operação', 3600, 12, 4], ['Ajudante', 'Operação', 2000, 18], ['Motorista', 'Operação', 3600, 25]]);
+  DB[0].vac.push({ ...DB[0].vac[1], id: nid(), title: 'Entregador(a)', department: 'Logística', quantity: 1, opened_at: iso(-140), deadline: iso(-100), status: 'Preenchida' }); }
 // exemplos já em andamento
 for (const c of DB) { const v = c.vac[0]; admit(c, { origin: 'link', name: 'Marina Costa', email: 'marina@exemplo.com', phone: '11900000000', template_id: c.tpl[0].id, vacancy_id: v.id, role: v.title, department: v.department, salary: v.salary, start_date: iso(12), trial_days: 45, workload: 'Segunda a sexta, das 8h às 17h48', workplace: 'Sede da empresa' }); }
 { const a = announce(DB[0], { title: 'Novo horário de funcionamento', body: 'Pessoal,\n\nA partir da próxima semana, a loja abre às **6h30**. Confiram a nova escala com a gerência.', mode: 'all' }, 'Sônia Ribeiro'); a.recipients.slice(0, 3).forEach(r => r.read_at = r.confirmed_at = now()); a.recipients[3].read_at = now(); }
+{ const a = announce(DB[0], { title: 'Campanha de vacinação', body: 'A equipe de saúde estará na loja na sexta-feira.', mode: 'all' }, 'Sônia Ribeiro'); a.created_at = iso(-75) + 'T12:00:00Z'; a.recipients.forEach(r => r.read_at = r.confirmed_at = a.created_at); DB[0].ann.reverse(); }
 
 const byToken = (k, t) => { for (const c of DB) { const x = k === 'adm' ? c.adm.find(a => a.token === t) : c.ann.flatMap(a => a.recipients.map(r => ({ a, r }))).find(o => o.r.token === t); if (x) return { c, x }; } fail('Este link não é válido', 404); };
 const pubAdm = (c, a) => a.status === 'cancelado' ? fail('Este link não é válido. Peça um novo ao RH.', 404) : { company: c.company.razao, status: a.status, name: a.name, job: a.job, contract: a.contract, contract_hash: a.contract_hash, data: { nome: a.name, email: a.email, telefone: a.phone, ...a.data }, signature: a.signature };
@@ -95,7 +107,8 @@ const { $, html, toast } = await import('./ui.js'), { mount } = await import('./
 window.print = () => toast('A impressão funciona na versão instalada');
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href]'); if (!a) return; const h = a.getAttribute('href');
-  if (h.startsWith('https://wa.me/')) { e.preventDefault(); toast('Mensagem que iria pelo WhatsApp: ' + new URL(h).searchParams.get('text')); }
+  if (h.startsWith('mailto:')) { e.preventDefault(); toast('E-mail: ' + h.slice(7)); }
+  else if (h.startsWith('https://wa.me/')) { e.preventDefault(); toast('Mensagem que iria pelo WhatsApp: ' + new URL(h).searchParams.get('text')); }
   else if (h.startsWith('/api/')) { e.preventDefault(); toast('O arquivo é baixado na versão instalada'); }
 }, true);
 const redraw = () => dispatchEvent(new HashChangeEvent('hashchange'));
