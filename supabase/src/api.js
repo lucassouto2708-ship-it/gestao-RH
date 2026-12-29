@@ -3,16 +3,19 @@
 // Gravação: feita com a chave do servidor, sempre presa à empresa em uso (ver `W`).
 import { createClient } from 'npm:@supabase/supabase-js@2.121.0';
 import nodemailer from 'npm:nodemailer@11.1.0';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DEFAULT_TEMPLATES } from './modelos.js';
 import {
-  CONTRACT_TYPES, MASKS, cleanPerson, contractVars, daysBetween, esc, fillTemplate, parseMoney, renderText, sameName, today, unknownVars, validCNPJ, validCPF, validDate,
+  CONTRACT_TYPES, MASKS, addDays, addYears, cleanPerson, contractVars, daysBetween, esc, fillTemplate, fullYears, hasVacation, parseMoney, renderText, sameName, today, trialInfo, unknownVars, validCNPJ, validCPF, validDate,
 } from '../../public/shared.js';
 
 const env = k => Deno.env.get(k) || '';
 const keyFrom = (old, novo) => env(old) || JSON.parse(env(novo) || '{}').default;
 const URL_ = env('SUPABASE_URL'), ANON = keyFrom('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEYS');
 const semSessao = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
-const root = createClient(URL_, keyFrom('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), semSessao);
+// Toda gravação leva quem pediu, para o banco registrar no histórico (audit_log).
+const pedido = new AsyncLocalStorage();
+const root = createClient(URL_, keyFrom('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_SECRET_KEYS'), { ...semSessao, global: { fetch: (u, o = {}) => { const h = new Headers(o.headers), a = pedido.getStore()?.ator; if (a) h.set('x-ator', a); return fetch(u, { ...o, headers: h }); } } });
 const SITE = env('SITE_URL').replace(/\/*$/, '/');
 const mailer = env('SMTP_HOST') && env('SITE_URL') ? nodemailer.createTransport({ host: env('SMTP_HOST'), port: +env('SMTP_PORT') || 465, secure: (env('SMTP_PORT') || '465') === '465', auth: env('SMTP_USER') ? { user: env('SMTP_USER'), pass: env('SMTP_PASS') } : undefined }) : null;
 
@@ -102,7 +105,8 @@ async function authUser(id, patch) {
 }
 async function setPassword(id, password, must_change) {
   await authUser(id, { password });
-  await run(root.from('profiles').update({ must_change }).eq('id', id)); await run(root.rpc('end_sessions', { p_user: id }));
+  const t = await run(root.from('profiles').update({ must_change }).eq('id', id).select('id,name,company_id').single()); await run(root.rpc('end_sessions', { p_user: id }));
+  await run(root.rpc('write_audit', { p_entity: 'profiles', p_op: 'PASSWORD', p_row: t, p_target: t.name, p_changes: {} }));
 }
 
 /* ----- master: empresas e usuários ----- */
@@ -174,22 +178,26 @@ on('DELETE', '/vacancies/:id', 'gestor', async ({ p, w, db, cid }) => {
 });
 
 /* ----- colaboradores ----- */
+const recent = d => !!d && d > addDays(today(), -365); // com menos de um ano de casa não há férias anteriores a informar
 function employeeInput(b, prev = {}) {
   const contract_type = oneOf(b.contract_type || 'CLT', CONTRACT_TYPES, 'vínculo'), data = personOrFail(b.data, contract_type, { minimal: true, needCpf: false }), status = oneOf(b.status || 'Ativo', ['Ativo', 'Desligado'], 'situação');
   return { name: data.nome, email: data.email.toLowerCase(), phone: data.telefone, birth_date: data.nascimento || null, cpf: data.cpf, department: str(b.department), role: str(b.role), contract_type, salary: moneyOr(b.salary, 'salário'),
-    hired_at: dateOr(b.hired_at, 'admissão'), status, left_at: status === 'Desligado' ? dateOr(b.left_at, 'desligamento') || today() : null, data: { ...prev, ...data } };
+    hired_at: dateOr(b.hired_at, 'admissão'), status, left_at: status === 'Desligado' ? dateOr(b.left_at, 'desligamento') || today() : null, trial_days: contract_type === 'CLT' && b.trial_days ? intIn(b.trial_days, 1, 90, 'Dias de experiência') : null, data: { ...prev, ...data } };
 }
+const newEmployee = b => { const e = employeeInput(b); return { ...e, vac_settled: recent(e.hired_at) ? 0 : null }; };
 on('GET', '/employees', 'gestor', async ({ db, cid }) => (await all(() => db.from('employees').select('*').eq('company_id', cid).order('id'))).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
-on('POST', '/employees', 'gestor', async ({ b, w }) => (await w.insert('employees', employeeInput(b)))[0]);
+on('POST', '/employees', 'gestor', async ({ b, w }) => (await w.insert('employees', newEmployee(b)))[0]);
 on('PUT', '/employees/:id', 'gestor', async ({ b, p, w, db, cid }) => {
-  const e = await one(db.from('employees').select('data').eq('company_id', cid).eq('id', p[0]), 'Colaborador não encontrado');
-  await w.update('employees', p[0], employeeInput(b, e.data)); return { ok: true };
+  const e = await one(db.from('employees').select('data,trial_extra,vac_settled').eq('company_id', cid).eq('id', p[0]), 'Colaborador não encontrado'), n = employeeInput(b, e.data);
+  if (!n.trial_days) n.trial_extra = null; else if (n.trial_days + (e.trial_extra || 0) > 90) throw bad('Confira os campos destacados', { trial_days: `Com a prorrogação de ${e.trial_extra} dias, passa de 90` });
+  if (e.vac_settled == null && recent(n.hired_at)) n.vac_settled = 0;
+  await w.update('employees', p[0], n); return { ok: true };
 });
 on('POST', '/employees/import', 'gestor', async ({ b, w, db, cid }) => {
   if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 5000) throw bad('Envie de 1 a 5000 linhas');
   const seen = new Set((await all(() => db.from('employees').select('id,cpf').eq('company_id', cid).eq('status', 'Ativo').neq('cpf', '').order('id'))).map(e => e.cpf)), errors = [], good = [];
   const note = (i, e) => { if (!(e instanceof Fail)) throw e; errors.push([i, `Linha ${i + 2}: ${Object.entries(e.fields || {}).map(([k, v]) => `${k}: ${v}`).join(', ') || e.message}`]); };
-  b.rows.forEach((r, i) => { try { const e = employeeInput(r || {}); if (e.cpf && e.status === 'Ativo') { if (seen.has(e.cpf)) throw new Fail(409, 'CPF já cadastrado'); seen.add(e.cpf); } good.push([i, e]); } catch (e) { note(i, e); } });
+  b.rows.forEach((r, i) => { try { const e = newEmployee(r || {}); if (e.cpf && e.status === 'Ativo') { if (seen.has(e.cpf)) throw new Fail(409, 'CPF já cadastrado'); seen.add(e.cpf); } good.push([i, e]); } catch (e) { note(i, e); } });
   let ok = 0;
   for (let k = 0; k < good.length; k += 500) {
     const part = good.slice(k, k + 500);
@@ -198,6 +206,41 @@ on('POST', '/employees/import', 'gestor', async ({ b, w, db, cid }) => {
   }
   return { ok, errors: errors.sort((x, y) => x[0] - y[0]).map(x => x[1]) };
 });
+
+/* ----- experiência e férias ----- */
+const active = async ({ db, cid, p }) => { const e = await one(db.from('employees').select('*').eq('company_id', cid).eq('id', p[0]), 'Colaborador não encontrado'); if (e.status !== 'Ativo') throw new Fail(409, 'Este colaborador está desligado'); return e; };
+on('POST', '/employees/:id/trial', 'gestor', async c => {
+  const e = await active(c), t = trialInfo(e); if (!t) throw new Fail(409, 'Não há contrato de experiência em aberto');
+  if (oneOf(c.b.action, ['extend', 'close'], 'ação') === 'close') { await c.w.update('employees', e.id, { trial_closed: true }); return { ok: true }; }
+  if (!t.canExtend) throw new Fail(409, e.trial_extra ? 'A experiência só pode ser prorrogada uma vez' : t.total >= 90 ? 'A experiência já está no limite de 90 dias' : 'A experiência já terminou e não pode mais ser prorrogada');
+  await c.w.update('employees', e.id, { trial_extra: intIn(c.b.days, 1, 90 - e.trial_days, 'Dias de prorrogação') }, q => q.is('trial_extra', null)); return { ok: true };
+});
+on('GET', '/time-off', 'gestor', async ({ db, cid }) => all(() => db.from('time_off').select('id,employee_id,period,start_date,days,sold,closes').eq('company_id', cid).order('id')));
+on('PUT', '/employees/:id/settled', 'gestor', async c => {
+  const e = await active(c); if (!e.hired_at) throw bad('Preencha antes a data de admissão');
+  await c.w.update('employees', e.id, { vac_settled: intIn(c.b.settled, 0, fullYears(e.hired_at), 'Períodos já tirados') }); return { ok: true };
+});
+on('POST', '/employees/:id/time-off', 'gestor', async c => {
+  const { b, w, db, cid } = c, e = await active(c); if (!hasVacation(e)) throw bad('Férias valem para CLT e aprendiz'); if (!e.hired_at) throw bad('Preencha antes a data de admissão'); if (e.vac_settled == null) throw bad('Informe antes quais férias já foram tiradas');
+  const start_date = dateOr(b.start_date, 'início das férias', true), days = intIn(b.days, 5, 30, 'Dias de férias'), sold = b.sold ? intIn(b.sold, 0, 10, 'Dias vendidos') : 0, period = intIn(b.period, e.vac_settled, 80, 'Período');
+  if (start_date < addYears(e.hired_at, period + 1)) throw bad('Confira os campos destacados', { start_date: 'Antes de completar um ano deste período' });
+  const old = await run(db.from('time_off').select('*').eq('company_id', cid).eq('employee_id', e.id)), end = addDays(start_date, days - 1);
+  if (old.some(t => t.start_date <= end && addDays(t.start_date, t.days - 1) >= start_date)) throw bad('Confira os campos destacados', { start_date: 'Já há férias lançadas nestas datas' });
+  const rest = 30 - old.filter(t => t.period === period).reduce((s, t) => s + t.days + t.sold, 0); if (days + sold > rest) throw bad('Confira os campos destacados', { days: `Restam ${Math.max(0, rest)} dias neste período` });
+  return (await w.insert('time_off', { employee_id: e.id, period, start_date, days, sold, closes: b.closes === true }))[0];
+});
+on('DELETE', '/time-off/:id', 'gestor', async ({ p, w }) => { await w.remove('time_off', p[0]); return { ok: true }; });
+
+/* ----- histórico ----- */
+const ENTITIES = ['employees', 'admissions', 'vacancies', 'templates', 'announcements', 'companies', 'profiles', 'time_off'];
+async function audit(req, mk) {
+  const s = new URL(req.url).searchParams, before = Number(s.get('antes')) || 0, q = (s.get('busca') || '').replace(/[^\p{L}\p{N} @._-]/gu, '').trim().slice(0, 60);
+  let x = mk().order('id', { ascending: false }).limit(51); if (before) x = x.lt('id', before); if (ENTITIES.includes(s.get('tipo'))) x = x.eq('entity', s.get('tipo'));
+  if (q) x = x.or(`target.ilike."*${q}*",user_name.ilike."*${q}*"`);
+  const r = await run(x); return { rows: r.slice(0, 50), more: r.length > 50 };
+}
+on('GET', '/audit', 'gestor', async ({ req, db, cid }) => audit(req, () => db.from('audit_log').select('*').eq('company_id', cid)));
+on('GET', '/audit/all', 'master', async ({ req, db }) => audit(req, () => db.from('audit_log').select('*')));
 
 /* ----- modelos ----- */
 const tplInput = b => {
@@ -264,7 +307,7 @@ on('POST', '/admissions/:id/finish', 'gestor', async c => {
   const a = await getOpen(c); if (a.status === 'aguardando_dados') throw new Fail(409, 'Os dados ainda não foram preenchidos');
   if (a.status !== 'assinado' && c.b.paper !== true) throw new Fail(409, 'Confirme que o contrato foi assinado em papel');
   const d = a.data, j = a.job;
-  const employee_id = await run(root.rpc('finish_admission', { p_company: c.cid, p_id: a.id, p_rev: a.rev, p_employee: { name: d.nome, email: (d.email || '').toLowerCase(), phone: d.telefone || '', birth_date: d.nascimento || null, cpf: d.cpf || '', department: j.department, role: j.role, contract_type: j.contract_type, salary: j.salary, hired_at: j.start_date, data: d } }));
+  const employee_id = await run(root.rpc('finish_admission', { p_company: c.cid, p_id: a.id, p_rev: a.rev, p_employee: { name: d.nome, email: (d.email || '').toLowerCase(), phone: d.telefone || '', birth_date: d.nascimento || null, cpf: d.cpf || '', department: j.department, role: j.role, contract_type: j.contract_type, salary: j.salary, hired_at: j.start_date, data: d, trial_days: j.contract_type === 'CLT' ? j.trial_days : null, vac_settled: recent(j.start_date) ? 0 : null } }));
   if (!employee_id) throw new Fail(409, 'Esta contratação acabou de ser atualizada. Recarregue a página e confira.');
   return { employee_id };
 });
@@ -357,7 +400,8 @@ async function body(req) {
   try { const v = JSON.parse(t || '{}'); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* abaixo */ }
   throw bad('Conteúdo inválido');
 }
-Deno.serve(async req => {
+Deno.serve(req => pedido.run({}, () => atender(req)));
+async function atender(req) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: H });
   try {
     const path = new URL(req.url).pathname;
@@ -365,12 +409,12 @@ Deno.serve(async req => {
       const m = r.method === req.method && r.re.exec(path); if (!m) continue;
       const c = { req, p: m.slice(1) };
       if (r.level !== 'publico') {
-        const u = c.u = await who(req);
+        const u = c.u = await who(req); pedido.getStore().ator = u.id;
         if (u.must_change && !['/me', '/password'].some(x => path.endsWith('/api' + x))) throw new Fail(403, 'Troque a senha provisória antes de continuar');
         if ((r.level === 'master' && u.role !== 'master') || (r.level === 'gestor' && u.role === 'funcionario') || (r.level === 'funcionario' && u.role !== 'funcionario')) throw new Fail(403, 'Seu nível de acesso não permite isso');
         c.db = createClient(URL_, ANON, { ...semSessao, global: { headers: { Authorization: `Bearer ${bearer(req)}` } } });
         if (r.level === 'gestor') { c.company = await companyOf(req, u, true); c.cid = c.company.id; c.w = W(c.cid); }
-      }
+      } else pedido.getStore().ator = 'link';
       c.b = ['POST', 'PUT'].includes(req.method) ? await body(req) : {};
       return json(200, await r.fn(c));
     }
@@ -379,4 +423,4 @@ Deno.serve(async req => {
     if (!(e instanceof Fail)) console.error(e);
     return json(e instanceof Fail ? e.status : 500, { error: e instanceof Fail ? e.message : 'Erro interno. Tente novamente.', fields: e.fields });
   }
-});
+}

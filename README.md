@@ -7,7 +7,7 @@ O site é estático (GitHub Pages) e os dados ficam no **Supabase**.
 | Nível | O que faz |
 |---|---|
 | **Master** | Vê todas as empresas, cadastra clientes, cria usuários, troca senhas e bloqueia acessos |
-| **Gestor** | Contratações, links, vagas, equipe, aniversários e comunicados da própria empresa |
+| **Gestor** | Contratações, links, vagas, equipe, férias, prazos, aniversários, comunicados e histórico da própria empresa |
 | **Funcionário** | Vê e responde os comunicados que recebeu, os próprios dados e o próprio contrato |
 
 ## Colocar para funcionar
@@ -38,11 +38,20 @@ Em **Project Settings > API Keys**, copie a URL do projeto e a **Publishable key
 ### 7. E-mail (opcional)
 Sem isto, os links são enviados por WhatsApp ou copiados. Para enviar por e-mail, em **Edge Functions > Secrets**: `SITE_URL` (endereço do site), `SMTP_HOST`, `SMTP_PORT` (`465`), `SMTP_USER`, `SMTP_PASS` e `SMTP_FROM`.
 
+## Atualizar um projeto que já está no ar
+
+Nesta ordem, sem perder nenhum dado:
+
+1. **SQL Editor > New query**: cole de novo todo o `supabase/schema.sql` e clique em **Run**.
+2. **Edge Functions > api > Code**: troque todo o conteúdo pelo novo `supabase/functions/api/index.ts` e clique em **Deploy**. A verificação de JWT continua desligada.
+3. Só depois publique o site novo.
+
 ## Como os dados são protegidos
 
 - O site nunca grava direto no banco. Tudo passa pela função `api`, que confere o nível e a empresa de quem pediu.
 - As regras do banco (RLS) só deixam o gestor ler a própria empresa, mesmo que alguém tente acessar por fora do site.
 - Bloquear uma pessoa ou suspender uma empresa vale na hora.
+- Toda alteração entra no **Histórico**, gravada pelo próprio banco. Salário, cargo e datas mostram o valor de antes e o de depois. CPF, endereço e dados bancários mostram só que mudaram.
 - O sistema guarda CPF, endereço e salário. Use senhas fortes, ative a verificação em duas etapas na sua conta do Supabase e mantenha os backups do projeto em dia.
 
 ## Limites
@@ -50,6 +59,7 @@ Sem isto, os links são enviados por WhatsApp ou copiados. Para enviar por e-mai
 - Os modelos de contrato são um ponto de partida e precisam de revisão jurídica.
 - A assinatura pelo link é uma assinatura eletrônica simples: registra nome digitado, CPF, data, hora, IP e o código do documento. Não usa certificado ICP-Brasil. A assinatura da empresa é feita na via impressa.
 - O sistema não envia dados ao eSocial.
+- Os avisos de férias e experiência usam a data de admissão. Faltas e afastamentos podem mudar os prazos: confirme com o contador.
 
 ## Desenvolvimento
 

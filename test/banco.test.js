@@ -127,3 +127,27 @@ test('master administra usuários, níveis e senhas; funcionário só vê o que 
   const fu = as(await login('joao.novo@exemplo.com', SENHA)); await fu.ok('GET', '/portal'); await G.a.ok('PUT', '/employees/' + G.eA, { status: 'Desligado', data: person }); await fu.no(403, 'GET', '/portal');
   await master.ok('PUT', '/companies/' + A, { active: false }); await G.a.no(403, 'GET', '/employees'); assert.deepEqual((await req('/rest/v1/employees', { token: G.ta })).j, []); await as((await login('dono@exemplo.com', SENHA)), A).ok('GET', '/employees'); await master.ok('PUT', '/companies/' + A, { active: true }); await G.a.ok('GET', '/employees');
 });
+
+test('experiência, férias e histórico de ações', async () => {
+  G.tb = await login('b@exemplo.com', SENHA); G.b = as(G.tb);
+  const { a, b, master, A, B } = G, T = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()), D = n => new Date(Date.parse(T + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const emp = async (nome, o, f = a) => { const { id } = await f.ok('POST', '/employees', { role: 'Aux', data: { nome }, ...o }); return id; }, get = async id => (await a.ok('GET', '/employees')).find(e => e.id === id);
+  const exp = await emp('Experiência', { hired_at: D(-40), trial_days: 45 }); assert.deepEqual((({ trial_days, vac_settled }) => [trial_days, vac_settled])(await get(exp)), [45, 0]);
+  await a.no(400, 'POST', `/employees/${exp}/trial`, { action: 'extend', days: 46 }); await a.ok('POST', `/employees/${exp}/trial`, { action: 'extend', days: 45 }); await a.no(409, 'POST', `/employees/${exp}/trial`, { action: 'extend', days: 1 });
+  await a.no(400, 'PUT', '/employees/' + exp, { data: { nome: 'Experiência' }, hired_at: D(-40), trial_days: 60 }); await a.ok('POST', `/employees/${exp}/trial`, { action: 'close' }); await a.no(409, 'POST', `/employees/${exp}/trial`, { action: 'close' });
+  const old = await emp('Antigo', { hired_at: D(-800), salary: '2.000,00' }); assert.equal((await get(old)).vac_settled, null); const v = { period: 1, start_date: D(10), days: 20, sold: 10 };
+  await a.no(400, 'POST', `/employees/${old}/time-off`, v); await a.no(400, 'PUT', `/employees/${old}/settled`, { settled: 3 }); await a.ok('PUT', `/employees/${old}/settled`, { settled: 1 });
+  await a.no(400, 'POST', `/employees/${old}/time-off`, { ...v, period: 0 }); await a.no(400, 'POST', `/employees/${old}/time-off`, { ...v, period: 2 }); await a.no(400, 'POST', `/employees/${old}/time-off`, { ...v, days: 25 });
+  const t = await a.ok('POST', `/employees/${old}/time-off`, v); await a.no(400, 'POST', `/employees/${old}/time-off`, { ...v, days: 5, sold: 0 }); assert.equal((await a.ok('GET', '/time-off')).length, 1);
+  // o outro cliente não enxerga nem mexe
+  assert.equal((await b.ok('GET', '/time-off')).length, 0); await b('DELETE', '/time-off/' + t.id); assert.equal((await a.ok('GET', '/time-off')).length, 1); for (const [p, x] of [['trial', { action: 'close' }], ['time-off', v]]) await b.no(404, 'POST', `/employees/${old}/${p}`, x); await b.no(404, 'PUT', `/employees/${old}/settled`, { settled: 0 });
+  await a.ok('PUT', '/employees/' + old, { data: { nome: 'Antigo', cpf: '39053344705', pix: 'segredo-pix' }, hired_at: D(-800), salary: '2.500,00', role: 'Chefe' }); await a.ok('DELETE', '/time-off/' + t.id);
+  // histórico
+  const H = (await a.ok('GET', '/audit?busca=Antigo')).rows, up = H.find(x => x.entity === 'employees' && x.changes.salary); assert.deepEqual(up.changes.salary, [2000, 2500]); assert.equal(up.user_name, 'Gestor Empresa A'); assert('pix' in up.changes); assert(!JSON.stringify(H).includes('segredo-pix') && !JSON.stringify(H).includes('390.533')); assert(H.some(x => x.op === 'DELETE' && x.entity === 'time_off'));
+  const ad = (await a.ok('GET', '/audit?tipo=admissions&busca=' + encodeURIComponent('João'))).rows; assert(ad.some(x => x.changes.status?.[1] === 'assinado' && x.user_name === 'Pessoa do link')); assert(ad.some(x => x.changes.status?.[1] === 'efetivado' && x.user_name === 'Gestor Empresa A'));
+  const p1 = await a.ok('GET', '/audit'); if (p1.more) assert((await a.ok('GET', '/audit?antes=' + p1.rows.at(-1).id)).rows.every(x => x.id < p1.rows.at(-1).id)); assert(p1.rows.every(x => x.company_id === A)); assert((await b.ok('GET', '/audit')).rows.every(x => x.company_id === B));
+  assert((await b.ok('GET', '/audit')).rows.some(x => x.changes.total === 500), 'importação vira uma linha por lote'); await a.no(403, 'GET', '/audit/all'); await a.ok('GET', '/audit?busca=' + encodeURIComponent('x",company_id.gt.0,(')); 
+  const m = as(await login('dono@exemplo.com', SENHA)), all = (await m.ok('GET', '/audit/all?tipo=profiles')).rows; assert(all.some(x => x.op === 'PASSWORD')); assert(all.some(x => x.changes.blocked)); assert(!JSON.stringify(all).includes(SENHA));
+  for (const [method, body] of [['PATCH', { target: 'x' }], ['DELETE']]) { assert((await svc('/rest/v1/audit_log?id=gt.0', { method, body })).s >= 400, 'histórico alterável'); assert((await req('/rest/v1/audit_log?id=gt.0', { method, body, token: G.ta })).s >= 400); }
+  assert((await req('/rest/v1/audit_log?select=company_id', { token: G.tb })).j.every(x => x.company_id === B)); assert((await req('/rest/v1/rpc/write_audit', { method: 'POST', token: G.ta, body: { p_entity: 'x', p_op: 'x', p_row: {}, p_target: 'x', p_changes: {} } })).s >= 400);
+});
