@@ -17,6 +17,7 @@ const as = (token, emp) => {
   f.no = async (s, ...a) => { const r = await f(...a); assert.equal(r.s, s, `${a[0]} ${a[1]}: ${r.s} ${JSON.stringify(r.j)}`); return r.j; };
   return f;
 };
+const arq = async (path, bytes, { token, method = 'POST', emp } = {}) => { const r = await fetch(SB_URL + '/functions/v1/api' + path, { method, headers: { apikey: SB_ANON, ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(emp ? { 'x-empresa': String(emp) } : {}), ...(bytes ? { 'Content-Type': 'image/jpeg' } : {}) }, body: bytes }); const b = Buffer.from(await r.arrayBuffer()); let j; try { j = JSON.parse(b); } catch { j = null; } return { s: r.status, j, b, t: r.headers.get('content-type') }; };
 const anon = as(null), SENHA = 'senha-forte-1', PROV = 'provisoria-1';
 const primeiroAcesso = async email => { const t = await login(email, PROV); assert(t); await as(t).no(403, 'GET', '/employees'); assert.equal((await as(t).ok('GET', '/me')).mustChange, true); await as(t).ok('POST', '/password', { password: SENHA }); await as(t).no(401, 'GET', '/me'); return login(email, SENHA); };
 const job = (tpl, o) => ({ template_id: tpl, role: 'Analista', department: 'Fiscal', salary: '3.500,00', start_date: '2027-01-04', trial_days: 45, workload: '44h', workplace: 'Sede', ...o });
@@ -150,4 +151,29 @@ test('experiência, férias e histórico de ações', async () => {
   const m = as(await login('dono@exemplo.com', SENHA)), all = (await m.ok('GET', '/audit/all?tipo=profiles')).rows; assert(all.some(x => x.op === 'PASSWORD')); assert(all.some(x => x.changes.blocked)); assert(!JSON.stringify(all).includes(SENHA));
   for (const [method, body] of [['PATCH', { target: 'x' }], ['DELETE']]) { assert((await svc('/rest/v1/audit_log?id=gt.0', { method, body })).s >= 400, 'histórico alterável'); assert((await req('/rest/v1/audit_log?id=gt.0', { method, body, token: G.ta })).s >= 400); }
   assert((await req('/rest/v1/audit_log?select=company_id', { token: G.tb })).j.every(x => x.company_id === B)); assert((await req('/rest/v1/rpc/write_audit', { method: 'POST', token: G.ta, body: { p_entity: 'x', p_op: 'x', p_row: {}, p_target: 'x', p_changes: {} } })).s >= 400);
+});
+
+test('documentos: envio pelo link, leitura só pelo RH da empresa', async () => {
+  const { a, b, ta, tb, A } = G, jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('foto de teste')]), pdf = Buffer.from('%PDF-1.7 teste');
+  const { id } = await a.ok('POST', '/admissions', { ...job((await a.ok('GET', '/templates'))[0].id), origin: 'link', name: 'Duda Documentos' }), adm = await a.ok('GET', '/admissions/' + id), pub = `/public/admission/${adm.token}/docs`, q = (k, n = 'x.jpg') => `?tipo=${k}&nome=${encodeURIComponent(n)}`;
+  const d = await arq(pub + q('identidade', '../../RG "frente".exe'), jpg); assert.equal(d.s, 200, JSON.stringify(d.j)); assert.equal(d.j.name, '....RG frente.jpg'); assert.equal(d.j.mime, 'image/jpeg'); assert.equal(d.j.path, undefined);
+  const d2 = (await arq(pub + q('residencia'), pdf)).j; assert.equal(d2.mime, 'application/pdf', 'vale o conteúdo, não o nome');
+  for (const [p, x, s] of [[q('identidade'), Buffer.from('<html><script>'), 400], [q('inventado'), jpg, 400], [q('identidade'), Buffer.alloc(0), 400], [q('identidade'), Buffer.concat([jpg, Buffer.alloc(8 * 1048576)]), 413]]) assert.equal((await arq(pub + p, x)).s, s, p + x.length);
+  assert.equal((await anon.ok('GET', '/public/admission/' + adm.token)).docs.length, 2);
+  // quem abre
+  const r = await arq('/docs/' + d.j.id, null, { token: ta, method: 'GET' }); assert.equal(r.s, 200); assert(r.b.equals(jpg)); assert.equal(r.t, 'image/jpeg');
+  assert.equal((await arq('/docs/' + d.j.id, null, { method: 'GET' })).s, 401); assert.equal((await arq('/docs/' + d.j.id, null, { token: tb, method: 'GET' })).s, 404); assert.equal((await arq('/docs/' + d.j.id, null, { token: tb, method: 'DELETE' })).s, 404);
+  await b.no(404, 'GET', `/admissions/${id}/docs`); assert.equal((await arq(`/admissions/${id}/docs` + q('cpf'), jpg, { token: tb })).s, 404); assert.equal((await arq(`/employees/${G.eA}/docs` + q('cpf'), jpg, { token: tb })).s, 404);
+  assert.equal((await req('/rest/v1/documents?select=id', { token: tb })).j.length, 0); assert((await req('/rest/v1/documents', { method: 'POST', token: ta, body: { company_id: A } })).s >= 400);
+  // direto no Storage, por fora da função
+  const { path } = (await svc('/rest/v1/documents?id=eq.' + d.j.id)).j[0]; assert.equal((await svc('/storage/v1/object/documentos/' + path)).s, 200);
+  for (const token of [undefined, ta, tb]) { for (const u of ['object/', 'object/public/', 'object/authenticated/']) assert((await req(`/storage/v1/${u}documentos/${path}`, { token })).s >= 400, u); assert.equal([(await req('/storage/v1/object/list/documentos', { method: 'POST', token, body: { prefix: String(A) } })).j].flat().filter(x => x.name).length, 0); }
+  // excluir: o link só apaga o que ele mesmo enviou
+  const rh = (await arq(`/admissions/${id}/docs` + q('ctps'), jpg, { token: ta })).j; assert.equal((await arq(`${pub}/${rh.id}`, null, { method: 'DELETE' })).s, 404); assert.equal((await arq(`${pub}/${d.j.id}`, null, { method: 'DELETE' })).s, 200); assert((await svc('/storage/v1/object/documentos/' + path)).s >= 400, 'o arquivo sai do Storage');
+  // efetivado: o link para, o RH segue vendo pelo colaborador
+  await anon.ok('POST', '/public/admission/' + adm.token, { data: { ...person, nome: 'Duda Documentos', cpf: '15350946056' }, consent: true }); const { employee_id } = await a.ok('POST', `/admissions/${id}/finish`, { paper: true }); assert.equal((await arq(pub + q('cpf'), jpg)).s, 409);
+  assert.equal((await arq(`/employees/${employee_id}/docs` + q('outro'), pdf, { token: ta })).s, 200); assert.equal((await a.ok('GET', `/employees/${employee_id}/docs`)).length, 3);
+  await as(await login('dono@exemplo.com', SENHA)).ok('POST', '/users', { name: 'Duda', email: 'duda@exemplo.com', role: 'funcionario', company_id: A, employee_id, password: PROV }); const f = await primeiroAcesso('duda@exemplo.com');
+  await as(f).ok('GET', '/portal'); assert.equal((await arq('/docs/' + d2.id, null, { token: f, method: 'GET' })).s, 403); assert.equal((await req('/rest/v1/documents?select=id', { token: f })).j.length, 0);
+  const h = (await a.ok('GET', '/audit?tipo=documents')).rows, tem = (op, quem) => h.some(x => x.op === op && x.target === 'Duda Documentos' && x.user_name === quem); assert(tem('INSERT', 'Pessoa do link') && tem('DELETE', 'Pessoa do link') && tem('READ', 'Gestor Empresa A')); assert(!JSON.stringify(h).includes(path));
 });

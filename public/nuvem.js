@@ -36,7 +36,7 @@ async function token() {
 }
 /** Páginas abertas por link (publico) nunca enviam a sessão. */
 export async function chamar(method, path, body) {
-  const h = body !== undefined ? { 'Content-Type': 'application/json' } : {}, o = { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined };
+  const arq = body instanceof Blob, h = body !== undefined ? { 'Content-Type': arq ? body.type : 'application/json' } : {}, o = { method, headers: h, body: arq || body === undefined ? body : JSON.stringify(body) };
   if (demo) return fetch('/api' + path, o);
   h.apikey = SUPABASE.chave;
   if (!path.startsWith('/public/')) { const t = await token(); if (t) h.Authorization = `Bearer ${t}`; const e = sessionStorage.getItem(E); if (e) h['x-empresa'] = e; }

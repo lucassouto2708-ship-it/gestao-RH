@@ -1,6 +1,7 @@
-import { CONTRACT_TYPES, MONTHS, TEMPLATE_VARS, addDays, sectionsFor, cleanPerson, contractVars, digits, fillTemplate, money, nextAnnual, renderText, today, daysBetween, fullYears, trialInfo, vacationInfo } from './shared.js';
-import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, paper, fmtDate, dateTime, baixar, csv } from './ui.js';
+import { CONTRACT_TYPES, DOC_LABEL, MONTHS, TEMPLATE_VARS, addDays, sectionsFor, cleanPerson, contractVars, digits, docsMissing, fillTemplate, money, nextAnnual, renderText, today, daysBetween, fullYears, trialInfo, vacationInfo } from './shared.js';
+import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, apiArquivo, paper, fmtDate, dateTime, baixar, csv } from './ui.js';
 import { REPLY } from './public.js';
+import { quadroDocs } from './docs.js';
 import { abrirEmpresa, conectado, demo, entrar, esquecer, sair, temSessao } from './nuvem.js';
 import { ICONS } from './icons.js';
 import { agrupar, pizza, linha, colunas } from './charts.js';
@@ -63,7 +64,16 @@ const vacTag = v => v.overdue ? html`<span class="tag bad">Atrasada</span>` : ht
 
 const ST = { aguardando_dados: ['Aguardando dados', 'warn'], aguardando_assinatura: ['Aguardando assinatura', 'warn'], assinado: ['Assinado, falta efetivar', ''], efetivado: ['Contratado', 'ok'], cancelado: ['Cancelada', 'off'] };
 const admTag = a => a.expired ? html`<span class="tag bad">Link expirado</span>` : html`<span class="tag ${ST[a.status][1]}">${ST[a.status][0]}</span>`;
-const admMsg = a => `Olá, ${first(a.name)}! Para seguir com sua contratação${me.company.razao ? ' em ' + me.company.razao : ''}, abra este link, preencha seus dados e confira o contrato: ${base()}/admissao/${a.token}`;
+const admMsg = a => `Olá, ${first(a.name)}! Para seguir com sua contratação${me.company.razao ? ' em ' + me.company.razao : ''}, abra este link, preencha seus dados, envie os documentos e confira o contrato: ${base()}/admissao/${a.token}`;
+const docMsg = (a, l) => `Olá, ${first(a.name)}! Para concluir sua contratação${me.company.razao ? ' em ' + me.company.razao : ''}, falta enviar: ${docsMissing(a.job.contract_type, l).join(', ')}. Envie por este link: ${base()}/admissao/${a.token}`;
+/** Documentos guardados: abre foto na tela e baixa PDF. */
+async function abrirDoc(d) {
+  const b = await apiArquivo('/docs/' + d.id); if (!d.mime.startsWith('image/')) return baixar(d.name, d.mime, b);
+  const u = URL.createObjectURL(b), v = $('#ver'); v.innerHTML = String(html`<div class="dh"><h2>${d.name}</h2><div class="row"><button class="btn sm" data-bx>${icon('baixar')}Baixar</button><button class="btn sm" data-fx>Fechar</button></div></div><img src="${u}" alt="${DOC_LABEL[d.kind]}">`);
+  $('[data-bx]', v).onclick = () => baixar(d.name, d.mime, b); $('[data-fx]', v).onclick = () => v.close(); v.onclose = () => { URL.revokeObjectURL(u); v.innerHTML = ''; }; v.showModal();
+}
+const docsDe = (el, url, type, list, mudou) => quadroDocs(el, { type, list, mudou, abrir: abrirDoc, enviar: (k, f) => api('POST', `${url}/docs?tipo=${k}&nome=${encodeURIComponent(f.name)}`, f), remover: id => api('DELETE', '/docs/' + id) });
+async function docsColaborador(e) { const l = await api('GET', `/employees/${e.id}/docs`); docsDe($('#dc', modal(`Documentos de ${e.name}`, html`<div id="dc"></div>`)), '/employees/' + e.id, e.contract_type, l); }
 const bday = e => ({ e, ...nextAnnual(e.birth_date) });
 const bdayMsg = e => `Feliz aniversário, ${first(e.name)}! ${me.company.razao ? 'Toda a equipe ' + me.company.razao : 'Toda a equipe'} deseja a você um ótimo dia.`;
 const bdayItem = (b, curto) => { const [, m, d] = b.date.split('-'); return html`<li><div class="day ${b.days === 0 ? 'now' : ''}"><i>${MONTHS[m - 1].slice(0, 3)}</i><b>${+d}</b></div><div class="grow"><strong>${b.e.name}</strong><small>${curto ? '' : `${b.years} anos, `}${b.days === 0 ? 'é hoje!' : b.days === 1 ? 'amanhã' : `em ${b.days} dias`}</small></div>${b.days === 0 && !curto ? waBtn(b.e.phone, bdayMsg(b.e), 'Parabéns') : ''}</li>`; };
@@ -223,7 +233,7 @@ function employeeForm(e) {
   draw(e?.data || {});
   f.elements.contract_type.onchange = () => draw({ ...e?.data, ...values(f) });
   const left = () => { $('[data-f=left_at]', f).hidden = f.elements.status.value !== 'Desligado'; }; left(); f.elements.status.onchange = left;
-  if (e) $('.df', f).insertAdjacentHTML('afterbegin', `<span class="left"><a class="btn" href="#/historico/${encodeURIComponent(e.name)}">${icon('historia')}Histórico</a></span>`);
+  if (e) $('.df', f).insertAdjacentHTML('afterbegin', `<span class="left"><a class="btn" href="#/historico/${encodeURIComponent(e.name)}">${icon('historia')}Histórico</a> <button type="button" class="btn" id="dcs">${icon('modelos')}Documentos</button></span>`), $('#dcs', f).onclick = () => docsColaborador(e).catch(x => toast(x.message));
 }
 function parseCSV(t) {
   t = t.replace(/^\ufeff/, ''); const l0 = t.split('\n', 1)[0], sep = [';', '\t', ','].sort((a, b) => l0.split(b).length - l0.split(a).length)[0];
@@ -286,7 +296,7 @@ async function newAdmission(vid) {
   }];
 }
 async function admissionPage(id) {
-  const a = await api('GET', '/admissions/' + id), j = a.job, link = `${base()}/admissao/${a.token}`;
+  const [a, docs] = await Promise.all([api('GET', '/admissions/' + id), api('GET', `/admissions/${id}/docs`)]), j = a.job, link = `${base()}/admissao/${a.token}`;
   const live = !['efetivado', 'cancelado'].includes(a.status), waiting = live && a.status !== 'assinado';
   const n = { aguardando_dados: 0, aguardando_assinatura: 1, assinado: 2, efetivado: 3 }[a.status];
   return [html`<div class="top noprint"><div><h1>${a.name}</h1><span class="mute">${j.role}, ${j.contract_type}, início em ${fmtDate(j.start_date)}</span></div>${admTag(a)}</div>
@@ -295,15 +305,18 @@ async function admissionPage(id) {
     <div class="noprint info">${waiting ? html`<section class="next"><h2>${a.status === 'aguardando_dados' ? 'Envie o link para preencher os dados' : 'Envie o link para ler e assinar'}</h2>${a.expired ? html`<p>O link venceu em ${dateTime(a.expires_at)}.</p><button class="btn pri" data-a="renew">${icon('link')}Gerar novo link</button>` : html`<div class="copy"><input readonly value="${link}" aria-label="Link"><button class="btn" data-a="copy">${icon('copiar')}Copiar</button></div><div class="row">${waBtn(a.phone, admMsg(a), 'Enviar por WhatsApp')}${me.mail && a.email ? html`<button class="btn sm" data-a="email">${icon('email')}Enviar por e-mail</button>` : ''}</div><p><br>Vale até ${dateTime(a.expires_at)}. Envie só para a pessoa.</p>`}</section>` : ''}
     ${a.status === 'assinado' ? html`<section class="next"><h2>Contrato assinado</h2><p>Confira e inclua na equipe.</p><button class="btn pri" data-a="finish">${icon('ok')}Efetivar contratação</button></section>` : ''}
     <div class="acts">${a.contract ? html`<button class="btn" data-a="print">${icon('imprimir')}Imprimir</button>` : ''}${a.status === 'aguardando_assinatura' ? html`<button class="btn" data-a="finish">${icon('ok')}Efetivar contratação</button>` : ''}${waiting ? html`<button class="btn" data-a="edit">${icon('editar')}${a.contract ? 'Editar' : 'Preencher eu mesmo'}</button>` : ''}${live && a.contract ? html`<button class="btn" data-a="reopen">${icon('voltar')}Reabrir</button>` : ''}${a.employee_id ? html`<a class="btn" href="#/colaboradores">Ver colaboradores</a>` : ''}${live ? html`<button class="btn quiet del" data-a="cancel">${icon('cancelar')}Cancelar contratação</button>` : ''}</div>
+    <section class="card">${tit('subir', 'Documentos')}<div id="dc"></div><div id="dp"></div></section>
     <section class="card">${tit('dinheiro', 'Condições')}<dl>${[['Salário ou valor', money(j.salary)], ['Departamento', j.department], ['Jornada', j.workload], ['Local', j.workplace], ['Experiência', j.trial_days && `${j.trial_days} dias`]].filter(x => x[1]).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl></section>
     ${a.data.nome ? html`<section class="card">${tit('pessoa', 'Dados da pessoa')}<dl>${sectionsFor(j.contract_type).flatMap(s => s.fields).filter(f => a.data[f.k]).map(f => html`<dt>${f.label}</dt><dd>${f.type === 'date' ? fmtDate(a.data[f.k]) : a.data[f.k]}</dd>`)}</dl></section>` : ''}</div></div>`, () => {
     document.title = `Contrato - ${a.name}`;
-    const act = (path, msg) => async () => { await api('POST', `/admissions/${id}/${path}`, {}); reload(msg); };
+    const pedir = l => { $('#dp').innerHTML = String(live && a.status !== 'aguardando_dados' && docsMissing(j.contract_type, l).length ? new Date(a.expires_at) < new Date() ? html`<p class="mute">O link venceu.</p><button class="btn sm" id="nl">${icon('link')}Gerar novo link</button>` : html`<div class="row"><button class="btn sm" id="cd">${icon('copiar')}Copiar link</button>${waBtn(a.phone, docMsg(a, l), 'Pedir por WhatsApp')}</div>` : ''); if ($('#cd')) $('#cd').onclick = () => copy(link); if ($('#nl')) $('#nl').onclick = async () => { try { await act('renew', 'Novo link gerado')(); } catch (e) { toast(e.message); } }; };
+    docsDe($('#dc'), '/admissions/' + id, j.contract_type, docs, pedir);
+    const act = (path, msg) => async () => { await api('POST', `/admissions/${id}/${path}`, {}); reload(msg); }; pedir(docs);
     const A = {
       copy: () => copy(link), print: () => print(),
       email: async () => { await act('email')(); toast('E-mail enviado'); }, renew: act('renew', 'Novo link gerado'),
       reopen: () => confirmBox('Reabrir contratação', `O contrato atual${a.signature ? ' e a assinatura serão descartados' : ' será descartado'} e um novo link será gerado para a pessoa corrigir os dados.`, 'Reabrir', act('reopen', 'Contratação reaberta')),
-      cancel: () => confirmBox('Cancelar contratação', `O link de ${a.name} deixará de funcionar. Isso não pode ser desfeito.`, 'Cancelar contratação', act('cancel', 'Contratação cancelada')),
+      cancel: () => confirmBox('Cancelar contratação', `O link de ${a.name} deixará de funcionar. Isso não pode ser desfeito.${docs.length ? ' Os documentos continuam guardados até você excluir.' : ''}`, 'Cancelar contratação', act('cancel', 'Contratação cancelada')),
       finish: () => modal('Efetivar contratação', html`<p>${a.data.nome} entrará na lista de colaboradores${a.vacancy_id ? ' e a vaga será atualizada' : ''}.</p>${a.signature ? '' : html`<label class="check"><input type="checkbox" name="paper"><span>O contrato foi assinado em papel.</span></label>`}`, { ok: 'Efetivar', onOk: async b => { await api('POST', `/admissions/${id}/finish`, { paper: b.paper === 'on' }); reload('Contratação concluída'); } }),
       edit: async () => {
         const [tpls, allV] = await Promise.all([api('GET', '/templates'), api('GET', '/vacancies')]), vacs = allV.filter(v => v.remaining > 0 || v.id === a.vacancy_id);
@@ -395,16 +408,17 @@ Object.assign(pages, {
 });
 
 /* ---------- histórico de ações ---------- */
-const TIPOS = { employees: ['colaborador', 'Colaboradores', 'colaboradores'], admissions: ['contratação', 'Contratações', 'contratacoes'], vacancies: ['vaga', 'Vagas', 'vagas'], templates: ['modelo de contrato', 'Modelos de contrato', 'modelos'], announcements: ['comunicado', 'Comunicados', 'comunicados'], time_off: ['férias', 'Férias', 'calendario'], profiles: ['acesso', 'Usuários', 'chave'], companies: ['empresa', 'Dados da empresa', 'clientes'] };
-const CAMPOS = { salary: 'Salário', role: 'Cargo', department: 'Departamento', status: 'Situação', hired_at: 'Admissão', left_at: 'Desligamento', contract_type: 'Vínculo', trial_days: 'Dias de experiência', trial_extra: 'Prorrogação da experiência', trial_closed: 'Experiência encerrada', vac_settled: 'Períodos de férias já tirados', name: 'Nome', title: 'Título', quantity: 'Quantidade', priority: 'Prioridade', reason: 'Motivo', opened_at: 'Abertura', deadline: 'Prazo', razao: 'Razão social', active: 'Ativa', blocked: 'Bloqueado', expires_at: 'Validade do link', company_id: 'Empresa', start_date: 'Início', days: 'Dias', workload: 'Jornada', workplace: 'Local', body: 'Texto', contract: 'Contrato', signature: 'Assinatura', phone: 'Celular com DDD', birth_date: 'Data de nascimento', notes: 'Observações', endereco: 'Endereço', cidade: 'Cidade', representante: 'Quem assina', representante_cpf: 'CPF de quem assina', ...Object.fromEntries(['CLT', 'PJ'].flatMap(t => sectionsFor(t).flatMap(s => s.fields.map(f => [f.k, f.label])))) };
+const TIPOS = { employees: ['colaborador', 'Colaboradores', 'colaboradores'], admissions: ['contratação', 'Contratações', 'contratacoes'], vacancies: ['vaga', 'Vagas', 'vagas'], templates: ['modelo de contrato', 'Modelos de contrato', 'modelos'], announcements: ['comunicado', 'Comunicados', 'comunicados'], time_off: ['férias', 'Férias', 'calendario'], documents: ['documento', 'Documentos', 'modelos'], profiles: ['acesso', 'Usuários', 'chave'], companies: ['empresa', 'Dados da empresa', 'clientes'] };
+const CAMPOS = { salary: 'Salário', role: 'Cargo', department: 'Departamento', status: 'Situação', hired_at: 'Admissão', left_at: 'Desligamento', contract_type: 'Vínculo', trial_days: 'Dias de experiência', trial_extra: 'Prorrogação da experiência', trial_closed: 'Experiência encerrada', vac_settled: 'Períodos de férias já tirados', name: 'Nome', title: 'Título', quantity: 'Quantidade', priority: 'Prioridade', reason: 'Motivo', opened_at: 'Abertura', deadline: 'Prazo', razao: 'Razão social', active: 'Ativa', blocked: 'Bloqueado', expires_at: 'Validade do link', company_id: 'Empresa', kind: 'Documento', start_date: 'Início', days: 'Dias', workload: 'Jornada', workplace: 'Local', body: 'Texto', contract: 'Contrato', signature: 'Assinatura', phone: 'Celular com DDD', birth_date: 'Data de nascimento', notes: 'Observações', endereco: 'Endereço', cidade: 'Cidade', representante: 'Quem assina', representante_cpf: 'CPF de quem assina', ...Object.fromEntries(['CLT', 'PJ'].flatMap(t => sectionsFor(t).flatMap(s => s.fields.map(f => [f.k, f.label])))) };
 CAMPOS.nome = 'Nome';
-const valor = (k, v) => v == null || v === '' ? 'vazio' : k === 'salary' ? money(v) : k === 'role' && NIVEL[v] ? NIVEL[v] : k === 'status' && ST[v] ? ST[v][0] : typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : k === 'expires_at' ? dateTime(v) : /^\d{4}-\d\d-\d\d$/.test(v) ? fmtDate(v) : String(v);
+const valor = (k, v) => v == null || v === '' ? 'vazio' : k === 'kind' ? DOC_LABEL[v] || v : k === 'salary' ? money(v) : k === 'role' && NIVEL[v] ? NIVEL[v] : k === 'status' && ST[v] ? ST[v][0] : typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : k === 'expires_at' ? dateTime(v) : /^\d{4}-\d\d-\d\d$/.test(v) ? fmtDate(v) : String(v);
 function acao(r) {
   const c = r.changes, t = TIPOS[r.entity]?.[0] || r.entity, st = c.status?.[1];
   if (c.total) return `Incluiu ${c.total} registros em ${(TIPOS[r.entity]?.[1] || r.entity).toLowerCase()}`;
   if (r.op === 'PASSWORD') return 'Trocou a senha';
+  if (r.op === 'READ') return 'Abriu documento';
   if (r.op === 'DELETE') return `Excluiu ${t}`;
-  if (r.op === 'INSERT') return { employees: 'Cadastrou colaborador', admissions: 'Iniciou contratação', vacancies: 'Abriu vaga', announcements: 'Enviou comunicado', profiles: 'Criou acesso', time_off: 'Lançou férias', companies: 'Cadastrou empresa' }[r.entity] || `Criou ${t}`;
+  if (r.op === 'INSERT') return { employees: 'Cadastrou colaborador', admissions: 'Iniciou contratação', vacancies: 'Abriu vaga', announcements: 'Enviou comunicado', profiles: 'Criou acesso', time_off: 'Lançou férias', documents: 'Enviou documento', companies: 'Cadastrou empresa' }[r.entity] || `Criou ${t}`;
   if (r.entity === 'admissions' && st) return { aguardando_assinatura: 'Preencheu os dados', assinado: 'Assinou o contrato', efetivado: 'Efetivou a contratação', cancelado: 'Cancelou a contratação', aguardando_dados: 'Reabriu a contratação' }[st];
   if (r.entity === 'admissions' && c.expires_at) return 'Gerou novo link';
   if (c.blocked) return c.blocked[1] ? 'Bloqueou o acesso' : 'Liberou o acesso';
@@ -423,7 +437,7 @@ async function historico(url, titulo, q = '') {
   const geral = url.endsWith('all'), nomeEmp = id => me.companies.find(c => c.id === id)?.razao || '';
   const buscar = async novo => { const n = ++my, r = await api('GET', `${url}?tipo=${tipo}&busca=${encodeURIComponent(q)}${novo ? '' : '&antes=' + l.at(-1).id}`); if (n !== my) return false; l = novo ? r.rows : [...l, ...r.rows]; mais = r.more; return true; };
   await buscar(true);
-  return [html`<div class="top"><h1>${titulo}</h1></div><div class="filters"><input id="q" type="search" value="${q}" placeholder="Buscar por pessoa, vaga ou quem fez" aria-label="Buscar no histórico"><select id="ft" aria-label="Tipo"><option value="">Tudo</option>${Object.entries(TIPOS).map(([k, v]) => html`<option value="${k}">${v[1]}</option>`)}</select></div><section class="card" id="out"></section><p class="mute">O histórico não pode ser alterado nem apagado pelo sistema. Consultas e planilhas baixadas não são registradas.</p>`, () => {
+  return [html`<div class="top"><h1>${titulo}</h1></div><div class="filters"><input id="q" type="search" value="${q}" placeholder="Buscar por pessoa, vaga ou quem fez" aria-label="Buscar no histórico"><select id="ft" aria-label="Tipo"><option value="">Tudo</option>${Object.entries(TIPOS).map(([k, v]) => html`<option value="${k}">${v[1]}</option>`)}</select></div><section class="card" id="out"></section><p class="mute">O histórico não pode ser alterado nem apagado pelo sistema. Abrir um documento fica registrado; outras consultas e planilhas baixadas não.</p>`, () => {
     const draw = () => { let dia = '';
       $('#out').innerHTML = String(l.length ? html`<ul class="linha">${l.map(r => { const d = dateTime(r.at), [data, hora] = d.split(', '), h = data !== dia; dia = data; return html`${h ? html`<li class="mes">${data}</li>` : ''}<li><span class="ki">${icon(TIPOS[r.entity]?.[2] || 'editar')}</span><span class="grow"><strong>${acao(r)}${r.target ? `: ${r.target}` : ''}</strong>${detalhes(r)}<small>${r.user_name}${geral && r.company_id ? `, em ${nomeEmp(r.company_id)}` : ''}</small></span><time datetime="${r.at}">${hora}</time></li>`; })}</ul>${mais ? html`<button class="btn sm" id="mais">Ver mais</button>` : ''}` : empty(q || tipo ? 'Nada encontrado com esse filtro.' : 'Nenhuma ação registrada ainda.'));
       if ($('#mais')) $('#mais').onclick = () => go(false); };

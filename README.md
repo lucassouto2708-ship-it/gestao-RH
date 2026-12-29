@@ -52,6 +52,7 @@ Nesta ordem, sem perder nenhum dado:
 - As regras do banco (RLS) só deixam o gestor ler a própria empresa, mesmo que alguém tente acessar por fora do site.
 - Bloquear uma pessoa ou suspender uma empresa vale na hora.
 - Toda alteração entra no **Histórico**, gravada pelo próprio banco. Salário, cargo e datas mostram o valor de antes e o de depois. CPF, endereço e dados bancários mostram só que mudaram.
+- Os documentos ficam em um espaço privado do Supabase (**Storage > documentos**), que o `schema.sql` cria. Só a função abre os arquivos, e só para o gestor da empresa ou o master. Quem tem o link envia e troca os próprios arquivos, mas não consegue abri-los. Cada abertura fica no Histórico.
 - O sistema guarda CPF, endereço e salário. Use senhas fortes, ative a verificação em duas etapas na sua conta do Supabase e mantenha os backups do projeto em dia.
 
 ## Limites

@@ -74,6 +74,17 @@ export function nextAnnual(date, ref = today()) {
   return { date: next, days: daysBetween(ref, next), years: +next.slice(0, 4) - +date.slice(0, 4) };
 }
 
+/* ---------- documentos da contratação ---------- */
+export const DOC_MIMES = ['image/jpeg', 'image/png', 'application/pdf'], DOC_MAX = 8 * 1024 * 1024;
+const IDENT = { k: 'identidade', label: 'RG ou CNH', hint: 'Frente e verso' }, RESID = { k: 'residencia', label: 'Comprovante de endereço', hint: 'Conta de luz, água ou internet recente' }, OUTRO = { k: 'outro', label: 'Outros documentos', opt: true };
+const DOCS = {
+  PJ: [IDENT, { k: 'cnpj', label: 'Cartão CNPJ', hint: 'PDF do site da Receita' }, RESID, OUTRO],
+  outros: [IDENT, { k: 'cpf', label: 'CPF', hint: 'Só se o número não estiver no RG ou na CNH', opt: true }, RESID, { k: 'ctps', label: 'Carteira de trabalho', hint: 'PDF ou print do aplicativo Carteira de Trabalho Digital' }, OUTRO],
+};
+export const docsFor = type => DOCS[type === 'PJ' ? 'PJ' : 'outros'];
+export const DOC_LABEL = Object.fromEntries(Object.values(DOCS).flat().map(d => [d.k, d.label]));
+export const docsMissing = (type, list) => docsFor(type).filter(d => !d.opt && !list.some(x => x.kind === d.k)).map(d => d.label);
+
 /* ---------- prazos trabalhistas ---------- */
 export const addYears = (s, n) => { const y = +s.slice(0, 4) + n; return s.slice(5) === '02-29' && !leap(y) ? `${y}-02-28` : `${y}${s.slice(4)}`; };
 /** Contrato de experiência: até 90 dias somando a única prorrogação (CLT, arts. 445 e 451). */

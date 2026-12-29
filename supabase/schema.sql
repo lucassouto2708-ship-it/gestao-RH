@@ -89,6 +89,23 @@ create table if not exists public.admissions (
 );
 create index if not exists admissions_vacancy on public.admissions (company_id, vacancy_id);
 create index if not exists admissions_employee on public.admissions (company_id, employee_id);
+
+-- Documentos da contratação. Aqui fica só a ficha; o arquivo fica no espaço privado "documentos" (Storage).
+create table if not exists public.documents (
+  id bigint generated always as identity primary key,
+  company_id bigint not null, admission_id bigint, employee_id bigint,
+  kind text not null, name text not null, mime text not null, size integer not null, path text not null unique,
+  by_link boolean not null default false, created_at timestamptz not null default now(),
+  check ((admission_id is null) <> (employee_id is null)),
+  foreign key (company_id, admission_id) references public.admissions (company_id, id),
+  foreign key (company_id, employee_id) references public.employees (company_id, id)
+);
+create index if not exists documents_admission on public.documents (company_id, admission_id);
+create index if not exists documents_employee on public.documents (company_id, employee_id);
+-- Sem regra de acesso no Storage: só a função "api", com a chave do servidor, lê e grava os arquivos.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('documentos', 'documentos', false, 8388608, array['image/jpeg', 'image/png', 'application/pdf'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 create index if not exists admissions_template on public.admissions (company_id, template_id);
 
 create table if not exists public.announcements (
@@ -261,6 +278,7 @@ end $$;
 create or replace function public.audit_target(p_entity text, p_row jsonb) returns text
 language sql stable security definer set search_path = '' as $$
   select case when p_entity = 'time_off' then (select name from public.employees where id = (p_row ->> 'employee_id')::bigint)
+    when p_entity = 'documents' then coalesce((select name from public.admissions where id = (p_row ->> 'admission_id')::bigint), (select name from public.employees where id = (p_row ->> 'employee_id')::bigint))
     else coalesce(p_row ->> 'name', p_row ->> 'title', p_row ->> 'razao') end;
 $$;
 
@@ -270,7 +288,7 @@ declare n bigint; r jsonb;
 begin
   select count(*), (array_agg(to_jsonb(t)))[1] into n, r from novos t;
   if n = 1 then perform public.write_audit(tg_table_name, 'INSERT', r, public.audit_target(tg_table_name, r),
-    case when tg_table_name = 'time_off' then jsonb_build_object('start_date', jsonb_build_array(null, r -> 'start_date'), 'days', jsonb_build_array(null, r -> 'days')) else '{}' end);
+    case when tg_table_name = 'time_off' then jsonb_build_object('start_date', jsonb_build_array(null, r -> 'start_date'), 'days', jsonb_build_array(null, r -> 'days')) when tg_table_name = 'documents' then jsonb_build_object('kind', jsonb_build_array(null, r -> 'kind')) else '{}' end);
   elsif n > 1 then perform public.write_audit(tg_table_name, 'INSERT', r - 'id', '', jsonb_build_object('total', n)); end if;
   return null;
 end $$;
@@ -282,7 +300,7 @@ declare o jsonb := to_jsonb(old); n jsonb; ch jsonb := '{}'; k text; j text;
 begin
   if tg_op = 'DELETE' then
     perform public.write_audit(tg_table_name, 'DELETE', o, public.audit_target(tg_table_name, o),
-      case when tg_table_name = 'time_off' then jsonb_build_object('start_date', jsonb_build_array(o -> 'start_date', null), 'days', jsonb_build_array(o -> 'days', null)) else '{}' end);
+      case when tg_table_name = 'time_off' then jsonb_build_object('start_date', jsonb_build_array(o -> 'start_date', null), 'days', jsonb_build_array(o -> 'days', null)) when tg_table_name = 'documents' then jsonb_build_object('kind', jsonb_build_array(o -> 'kind', null)) else '{}' end);
     return null;
   end if;
   n := to_jsonb(new);
@@ -309,7 +327,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['companies', 'vacancies', 'templates', 'employees', 'admissions', 'announcements', 'recipients', 'profiles', 'time_off', 'audit_log'] loop
+  foreach t in array array['companies', 'vacancies', 'templates', 'employees', 'admissions', 'announcements', 'recipients', 'profiles', 'time_off', 'documents', 'audit_log'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
     execute format('grant select on public.%I to authenticated', t);
@@ -324,7 +342,7 @@ begin
     end if;
   end loop;
   revoke update, delete, truncate on public.audit_log from service_role;
-  foreach t in array array['companies', 'vacancies', 'templates', 'employees', 'admissions', 'announcements', 'profiles', 'time_off'] loop
+  foreach t in array array['companies', 'vacancies', 'templates', 'employees', 'admissions', 'announcements', 'profiles', 'time_off', 'documents'] loop
     execute format('drop trigger if exists audit_insert on public.%I', t);
     execute format('drop trigger if exists audit_change on public.%I', t);
     execute format('create trigger audit_insert after insert on public.%I referencing new table as novos for each statement execute function public.audit_insert()', t);

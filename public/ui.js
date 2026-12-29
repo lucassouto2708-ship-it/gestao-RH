@@ -14,6 +14,8 @@ export async function api(method, path, body) {
   if (!r.ok) throw Object.assign(new Error(j.error || 'Não foi possível concluir'), { status: r.status, fields: j.fields });
   return j;
 }
+/** Baixa um arquivo guardado (documentos). */
+export async function apiArquivo(path) { const r = await chamar('GET', path); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não foi possível abrir o arquivo'); return r.blob(); }
 let timer;
 export function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(timer); timer = setTimeout(() => t.classList.remove('on'), 4000); }
 
@@ -54,7 +56,7 @@ document.addEventListener('input', e => {
 document.addEventListener('focusout', e => { const m = e.target.dataset?.mask; if (m) e.target.value = MASKS[m](e.target.value); });
 
 /** Baixa um arquivo montado no navegador. */
-export function baixar(nome, tipo, texto) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([texto], { type: tipo })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
+export function baixar(nome, tipo, texto) { const a = document.createElement('a'); a.href = URL.createObjectURL(texto instanceof Blob ? texto : new Blob([texto], { type: tipo })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); }
 /** Campos que começam com = + - @ ganham um apóstrofo para o Excel não tratar como fórmula. */
 export const csv = (head, rows) => '\ufeff' + [head, ...rows].map(r => r.map(v => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }).join(';')).join('\r\n');
 

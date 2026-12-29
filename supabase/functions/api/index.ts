@@ -149,6 +149,16 @@ var longDate = (s) => {
   return `${+d === 1 ? "1º" : +d} de ${MONTHS[m - 1]} de ${y}`;
 };
 var leap = (y) => y % 4 === 0 && y % 100 !== 0 || y % 400 === 0;
+var DOC_MIMES = ["image/jpeg", "image/png", "application/pdf"];
+var DOC_MAX = 8 * 1024 * 1024;
+var IDENT = { k: "identidade", label: "RG ou CNH", hint: "Frente e verso" };
+var RESID = { k: "residencia", label: "Comprovante de endereço", hint: "Conta de luz, água ou internet recente" };
+var OUTRO = { k: "outro", label: "Outros documentos", opt: true };
+var DOCS = {
+  PJ: [IDENT, { k: "cnpj", label: "Cartão CNPJ", hint: "PDF do site da Receita" }, RESID, OUTRO],
+  outros: [IDENT, { k: "cpf", label: "CPF", hint: "Só se o número não estiver no RG ou na CNH", opt: true }, RESID, { k: "ctps", label: "Carteira de trabalho", hint: "PDF ou print do aplicativo Carteira de Trabalho Digital" }, OUTRO]
+};
+var DOC_LABEL = Object.fromEntries(Object.values(DOCS).flat().map((d) => [d.k, d.label]));
 var addYears = (s, n) => {
   const y = +s.slice(0, 4) + n;
   return s.slice(5) === "02-29" && !leap(y) ? `${y}-02-28` : `${y}${s.slice(4)}`;
@@ -442,7 +452,14 @@ async function companyOf(req, u, must) {
   return c;
 }
 var routes = [];
-var on = (method, path, level, fn) => routes.push({ method, level, fn, re: new RegExp("/api" + path.replace(/:id/g, "(\\d{1,15})").replace(/:uuid/g, "([0-9a-f-]{36})").replace(/:token/g, "([\\w-]{20,64})") + "$") });
+var on = (method, path, level, fn, raw) => routes.push({
+  method,
+  level,
+  fn,
+  raw,
+  // raw: a rota lê o arquivo enviado
+  re: new RegExp("/api" + path.replace(/:id/g, "(\\d{1,15})").replace(/:uuid/g, "([0-9a-f-]{36})").replace(/:token/g, "([\\w-]{20,64})") + "$")
+});
 var companyOut = (c) => c && { razao: c.razao, cnpj: c.cnpj, endereco: c.endereco, cidade: c.cidade, representante: c.representante, representante_cpf: c.representante_cpf };
 on("GET", "/me", "logado", async ({ req, u }) => {
   const c = await companyOf(req, u), master = u.role === "master";
@@ -693,7 +710,7 @@ on("DELETE", "/time-off/:id", "gestor", async ({ p, w }) => {
   await w.remove("time_off", p[0]);
   return { ok: true };
 });
-var ENTITIES = ["employees", "admissions", "vacancies", "templates", "announcements", "companies", "profiles", "time_off"];
+var ENTITIES = ["employees", "admissions", "vacancies", "templates", "announcements", "companies", "profiles", "time_off", "documents"];
 async function audit(req, mk) {
   const s = new URL(req.url).searchParams, before = Number(s.get("antes")) || 0, q = (s.get("busca") || "").replace(/[^\p{L}\p{N} @._-]/gu, "").trim().slice(0, 60);
   let x = mk().order("id", { ascending: false }).limit(51);
@@ -793,7 +810,7 @@ on("POST", "/admissions/:id/email", "gestor", async (c) => {
   if (a.expired) throw bad("O link expirou. Gere um novo antes de enviar.");
   const n = c.company.razao;
   try {
-    await mail(a.email, `Sua contratação - ${n}`, mailBox(`<p>Olá, ${esc(a.name.split(" ")[0])}!</p><p>Para seguir com sua contratação em ${esc(n)}, abra o link, preencha seus dados e confira o contrato. O link vale até ${new Date(a.expires_at).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p>`, `${SITE}link.html#/admissao/${a.token}`, "Abrir minha contratação"));
+    await mail(a.email, `Sua contratação - ${n}`, mailBox(`<p>Olá, ${esc(a.name.split(" ")[0])}!</p><p>Para seguir com sua contratação em ${esc(n)}, abra o link, preencha seus dados, envie os documentos e confira o contrato. O link vale até ${new Date(a.expires_at).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.</p>`, `${SITE}link.html#/admissao/${a.token}`, "Abrir minha contratação"));
   } catch (e) {
     console.error("Falha ao enviar e-mail:", e.code || e.message);
     throw new Fail(502, "O servidor de e-mail recusou o envio");
@@ -809,6 +826,76 @@ on("POST", "/admissions/:id/finish", "gestor", async (c) => {
   if (!employee_id) throw new Fail(409, "Esta contratação acabou de ser atualizada. Recarregue a página e confira.");
   return { employee_id };
 });
+var DOC = "id,kind,name,mime,size,by_link,created_at";
+var docOut = ({ id, kind, name, mime, size, by_link }) => ({ id, kind, name, mime, size, by_link });
+var box = () => root.storage.from("documentos");
+async function lerArquivo(req) {
+  const grande = () => new Fail(413, "O arquivo passa de 8 MB. Envie um menor.");
+  if (Number(req.headers.get("content-length")) > DOC_MAX) throw grande();
+  const parts = [];
+  let n = 0;
+  for await (const p of req.body || []) {
+    n += p.length;
+    if (n > DOC_MAX) throw grande();
+    parts.push(p);
+  }
+  const b = new Uint8Array(n);
+  let i = 0;
+  for (const p of parts) {
+    b.set(p, i);
+    i += p.length;
+  }
+  return b;
+}
+var tipoDe = (b) => {
+  const h = [...b.slice(0, 8)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return h.startsWith("ffd8ff") ? "image/jpeg" : h === "89504e470d0a1a0a" ? "image/png" : h.startsWith("255044462d") ? "application/pdf" : null;
+};
+async function guardarDoc(req, cid, dono, by_link) {
+  const s = new URL(req.url).searchParams, kind = oneOf(s.get("tipo"), Object.keys(DOC_LABEL), "documento"), [k, v] = Object.entries(dono)[0];
+  const { count, error } = await root.from("documents").select("id", { count: "exact", head: true }).eq("company_id", cid).eq(k, v);
+  if (error) throw dbFail(error);
+  if (count >= 20) throw new Fail(409, "O limite é de 20 arquivos por pessoa");
+  const b = await lerArquivo(req), mime = tipoDe(b);
+  if (!mime || !DOC_MIMES.includes(mime)) throw bad("Envie foto (JPG ou PNG) ou PDF");
+  const ext = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" }[mime], name = `${str(s.get("nome")).replace(/\.\w{1,5}$/, "").replace(/[^\p{L}\p{N} ._()-]/gu, "").trim().slice(0, 80) || DOC_LABEL[kind]}.${ext}`, path = `${cid}/${crypto.randomUUID()}.${ext}`;
+  const up = await box().upload(path, b, { contentType: mime });
+  if (up.error) throw up.error;
+  try {
+    return docOut(await run(root.from("documents").insert({ company_id: cid, ...dono, kind, name, mime, size: b.length, path, by_link }).select(DOC).single()));
+  } catch (e) {
+    await box().remove([path]);
+    throw e;
+  }
+}
+async function apagarDoc(d) {
+  const { error } = await box().remove([d.path]);
+  if (error) throw error;
+  await run(root.from("documents").delete().eq("company_id", d.company_id).eq("id", d.id));
+  return { ok: true };
+}
+var docsAdm = (cid, id) => run(root.from("documents").select(DOC).eq("company_id", cid).eq("admission_id", id).order("id")).then((l) => l.map(docOut));
+var emp = ({ db, cid, p }) => one(db.from("employees").select("id").eq("company_id", cid).eq("id", p[0]), "Colaborador não encontrado");
+var getDoc = ({ db, cid, p }) => one(db.from("documents").select("*").eq("company_id", cid).eq("id", p[0]), "Documento não encontrado");
+on("GET", "/admissions/:id/docs", "gestor", async (c) => docsAdm(c.cid, (await getAdm(c)).id));
+on("POST", "/admissions/:id/docs", "gestor", async (c) => {
+  const a = await getAdm(c);
+  if (a.status === "cancelado") throw new Fail(409, "Esta contratação foi cancelada");
+  return guardarDoc(c.req, c.cid, { admission_id: a.id }, false);
+}, true);
+on("GET", "/employees/:id/docs", "gestor", async (c) => {
+  const { id } = await emp(c), adms = await run(c.db.from("admissions").select("id").eq("company_id", c.cid).eq("employee_id", id));
+  return (await run(c.db.from("documents").select(DOC).eq("company_id", c.cid).or(`employee_id.eq.${id}${adms.length ? `,admission_id.in.(${adms.map((a) => a.id).join(",")})` : ""}`).order("id"))).map(docOut);
+});
+on("POST", "/employees/:id/docs", "gestor", async (c) => guardarDoc(c.req, c.cid, { employee_id: (await emp(c)).id }, false), true);
+on("GET", "/docs/:id", "gestor", async (c) => {
+  const d = await getDoc(c), { data, error } = await box().download(d.path);
+  if (error) throw error;
+  const dono = d.admission_id ? root.from("admissions").select("name").eq("id", d.admission_id) : root.from("employees").select("name").eq("id", d.employee_id);
+  await run(root.rpc("write_audit", { p_entity: "documents", p_op: "READ", p_row: { id: d.id, company_id: d.company_id }, p_target: (await one(dono)).name, p_changes: { kind: [null, d.kind] } }));
+  return new Response(data, { headers: { ...H, "Content-Type": d.mime, "Content-Disposition": "attachment" } });
+});
+on("DELETE", "/docs/:id", "gestor", async (c) => apagarDoc(await getDoc(c)));
 var mail = (to, subject, html) => mailer.sendMail({ from: env("SMTP_FROM") || env("SMTP_USER"), to, subject, html });
 var mailBox = (inner, link, label) => `<div style="font:16px/1.5 Arial,sans-serif;color:#1f2937;max-width:560px">${inner}<p><a href="${esc(link)}" style="background:#1E4E8C;color:#fff;padding:12px 18px;text-decoration:none;border-radius:6px;display:inline-block">${label}</a></p></div>`;
 async function sendAnnouncement(cid, id) {
@@ -887,7 +974,8 @@ async function publicAdm(tk) {
   if (new Date(r.expires_at) < /* @__PURE__ */ new Date()) throw new Fail(410, "Este link expirou. Peça um novo ao RH.");
   return r;
 }
-var pubOut = (a, company) => ({
+var pubOut = async (a, company) => ({
+  docs: await docsAdm(a.company_id, a.id),
   company: company.razao,
   status: a.status,
   name: a.name,
@@ -916,6 +1004,19 @@ on("POST", "/public/admission/:token/sign", "publico", async ({ req, p, b }) => 
   if (!sameName(b.name, a.data.nome)) throw bad("Digite seu nome completo igual ao do contrato", { sign_name: "O nome não confere" });
   const ip = req.headers.get("cf-connecting-ip") || (req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
   return pubOut(await saveAdm(a, { status: "assinado", signature: { name: str(b.name), cpf: a.data.cpf, at: now(), ip, ua: str(req.headers.get("user-agent"), 300), hash: a.contract_hash } }), a.company);
+});
+var admDocs = async (p) => {
+  const a = await publicAdm(p[0]);
+  if (a.status === "efetivado") throw new Fail(409, "Sua contratação já foi concluída. Entregue o documento ao RH.");
+  return a;
+};
+on("POST", "/public/admission/:token/docs", "publico", async ({ req, p }) => {
+  const a = await admDocs(p);
+  return guardarDoc(req, a.company_id, { admission_id: a.id }, true);
+}, true);
+on("DELETE", "/public/admission/:token/docs/:id", "publico", async ({ p }) => {
+  const a = await admDocs(p);
+  return apagarDoc(await one(root.from("documents").select("*").eq("company_id", a.company_id).eq("admission_id", a.id).eq("id", p[1]).eq("by_link", true), "Documento não encontrado"));
 });
 async function pubAnn(tk) {
   const r = await run(root.from("recipients").select("id,read_at,confirmed_at,reply,a:announcements!recipients_company_id_announcement_id_fkey(title,body,created_at,company:companies!announcements_company_id_fkey(razao,active)),e:employees!recipients_company_id_employee_id_fkey(name)").eq("token", tk).maybeSingle());
@@ -966,8 +1067,9 @@ async function atender(req) {
           c.w = W(c.cid);
         }
       } else pedido.getStore().ator = "link";
-      c.b = ["POST", "PUT"].includes(req.method) ? await body(req) : {};
-      return json(200, await r.fn(c));
+      c.b = !r.raw && ["POST", "PUT"].includes(req.method) ? await body(req) : {};
+      const o = await r.fn(c);
+      return o instanceof Response ? o : json(200, o);
     }
     throw new Fail(404, "Não encontrado");
   } catch (e) {

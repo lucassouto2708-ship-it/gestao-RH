@@ -137,6 +137,9 @@ dialog{border:0;border-radius:var(--r-lg);padding:0;width:min(740px,calc(100vw -
   td[data-l]:not([data-l=""]):not(:first-child){padding-left:124px!important}td[data-l]:not([data-l=""]):not(:first-child)::before{content:attr(data-l);color:var(--mute);position:absolute;left:0}td .btn.sm{margin-block:4px 0}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}body.loading::before{animation:none;width:100%}}
-@media(max-width:640px){.list.quebra li{flex-wrap:wrap}.list.quebra .quem{flex:1 1 100%}}
+.docs li{flex-wrap:wrap}.docs .grow{min-width:0;flex:1 1 200px}.arq{display:flex;gap:8px;align-items:center;margin-top:4px}.arq>:first-child{overflow-wrap:anywhere;min-width:0;font-weight:500}.arq small{white-space:nowrap}.arq button.ib{border:0;background:none;cursor:pointer}.arq .certeza{width:auto;padding:0 8px;color:var(--bad);font-weight:640;font-size:.92rem}
+.env{position:relative;overflow:hidden;cursor:pointer}.env input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0;width:100%}.env:focus-within{outline:2px solid var(--pri);outline-offset:2px}.env.off{opacity:.6}#dp:not(:empty){margin-top:var(--s4)}
+.ver{width:min(900px,96vw)}.ver img{display:block;max-width:100%;max-height:76vh;margin:0 auto;padding:var(--s4)}
+@media(max-width:640px){.public .steps li{font-size:.84rem}.list.quebra li{flex-wrap:wrap}.list.quebra .quem{flex:1 1 100%}}
 q.resp{display:block;margin-top:4px;color:var(--mute);font-size:.92rem;max-width:38ch}.acoes{justify-content:flex-end}.acoes .btn{white-space:nowrap}.db textarea[readonly]{width:100%;padding:10px 12px;border:1px solid var(--field);border-radius:var(--r);background:var(--bg);resize:none}.auth form p.mute{margin-top:var(--s4)}
 @media print{@page{margin:18mm}.side,.mob,.veil,.skip,.noprint,.btn,#toast,dialog{display:none!important}.shell{display:block}body{background:#fff}.card{border:0;padding:0}main.page,.public main{padding:0;max-width:none}.public main>*{max-width:none}.mat,.mat>.paper,.sheet{border:0;padding:0;background:none}.printonly{display:block}table{font-size:9pt}tr{break-inside:avoid}.cols,.cols.wide{display:block}}
