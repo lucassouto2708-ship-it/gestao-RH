@@ -1,4 +1,4 @@
-import { CONTRACT_TYPES, MONTHS, TEMPLATE_VARS, addDays, sectionsFor, cleanPerson, contractVars, digits, fillTemplate, money, nextAnnual, renderText, today } from './shared.js';
+import { CONTRACT_TYPES, MONTHS, TEMPLATE_VARS, addDays, sectionsFor, cleanPerson, contractVars, digits, fillTemplate, money, nextAnnual, renderText, today, daysBetween, fullYears, trialInfo, vacationInfo } from './shared.js';
 import { html, raw, $, $$, api, toast, field, values, showErrors, errorBox, paper, fmtDate, dateTime, baixar, csv } from './ui.js';
 import { REPLY } from './public.js';
 import { abrirEmpresa, conectado, demo, entrar, esquecer, sair, temSessao } from './nuvem.js';
@@ -7,7 +7,7 @@ import { agrupar, pizza, linha, colunas } from './charts.js';
 
 const app = $('#app'), dlg = $('#dlg');
 let me = {}, view = 0;
-const NAV = [['', 'Painel'], ['contratacoes', 'Contratações', 'Admissão'], ['vagas', 'Vagas', 'Admissão'], ['modelos', 'Modelos de contrato', 'Admissão'], ['colaboradores', 'Colaboradores', 'Equipe'], ['comunicados', 'Comunicados', 'Equipe'], ['aniversarios', 'Aniversários', 'Equipe'], ['ajustes', 'Ajustes', 'Empresa']];
+const NAV = [['', 'Painel'], ['contratacoes', 'Contratações', 'Admissão'], ['vagas', 'Vagas', 'Admissão'], ['modelos', 'Modelos de contrato', 'Admissão'], ['colaboradores', 'Colaboradores', 'Equipe'], ['comunicados', 'Comunicados', 'Equipe'], ['prazos', 'Férias e prazos', 'Equipe', 'relogio'], ['aniversarios', 'Aniversários', 'Equipe'], ['historico', 'Histórico', 'Empresa', 'historia'], ['ajustes', 'Ajustes', 'Empresa']];
 // Funcionário: só o que é dele.
 const NAV_F = [['meus', 'Comunicados', '', 'comunicados'], ['meusdados', 'Meus dados', '', 'pessoa'], ['meucontrato', 'Meu contrato', '', 'modelos']];
 const NIVEL = { master: 'Master', gestor: 'Gestor', funcionario: 'Funcionário' };
@@ -86,7 +86,8 @@ const pages = {
     }];
   },
   async ''() {
-    const [emp, vac, adm, ann] = await Promise.all(['/employees', '/vacancies', '/admissions', '/announcements'].map(p => api('GET', p)));
+    const [emp, vac, adm, ann, off] = await Promise.all(['/employees', '/vacancies', '/admissions', '/announcements', '/time-off'].map(p => api('GET', p)));
+    const P = prazos(emp, off), varios = (l, um, muitos, c) => l.length > 3 ? [[c, 'relogio', `${l.length} pessoas`, muitos, go('#/prazos', 'Ver')]] : l.map(x => [c, 'relogio', x.e.name, um(x), go('#/prazos', 'Resolver')]);
     const act = emp.filter(e => e.status === 'Ativo'), openV = vac.filter(v => v.remaining > 0 && v.status === 'Aberta'), openA = adm.filter(a => !['efetivado', 'cancelado'].includes(a.status));
     const bd = act.filter(e => e.birth_date).map(bday).filter(b => b.days <= 30).sort((a, b) => a.days - b.days);
     const go = (href, label) => html`<a class="btn sm" href="${href}">${label}</a>`;
@@ -95,6 +96,8 @@ const pages = {
       ...openA.filter(a => a.status === 'assinado').map(a => ['', 'contratacoes', a.name, 'Contrato assinado, falta efetivar', go('#/contratacoes/' + a.id, 'Conferir')]),
       ...openA.filter(a => a.expired).map(a => ['bad', 'link', a.name, 'Link expirado', go('#/contratacoes/' + a.id, 'Gerar novo')]),
       ...openV.filter(v => v.overdue).map(v => ['bad', 'alerta', v.title, `Vaga atrasada, era ${fmtDate(v.deadline).slice(0, 5)}`, go('#/contratacoes/nova/' + v.id, 'Contratar')]),
+      ...varios(P.exp.filter(x => x.days <= 15), expTexto, 'Fim de experiência', 'sun'), ...varios(P.late, ferTexto, 'Férias fora do prazo', 'bad'), ...varios(P.soon, ferTexto, 'Férias a marcar', 'sun'),
+      ...(P.unknown.length ? [['', 'calendario', plural(P.unknown.length, 'pessoa', 'pessoas'), 'Falta informar as férias já tiradas', go('#/prazos', 'Informar')]] : []),
       ...bd.filter(b => b.days === 0).map(b => ['sun', 'aniversarios', b.e.name, 'Aniversário hoje', waBtn(b.e.phone, bdayMsg(b.e), 'Parabéns')]),
     ];
     const H = today(), ano = +H.slice(0, 4), anos = [...new Set(emp.flatMap(e => [e.hired_at, e.left_at]).filter(d => d && d <= H).map(d => +d.slice(0, 4)).concat(ano))].sort((a, b) => b - a).slice(0, 6);
@@ -214,12 +217,13 @@ const sortVac = l => { const p = { Alta: 0, Média: 1, Baixa: 2 }; return [...l]
 /* ---------- colaborador ---------- */
 const personFields = (type, data, keepReq = []) => sectionsFor(type).map(s => html`<fieldset><legend>${s.title}</legend><div class="grid">${s.fields.map(f => field({ ...f, opt: !keepReq.includes(f.k), def: undefined }, data[f.k]))}</div></fieldset>`);
 function employeeForm(e) {
-  const f = modal(e ? e.name : 'Cadastrar colaborador', html`<fieldset><legend>Vínculo</legend><div class="grid">${[{ k: 'role', label: 'Cargo', opt: true }, { k: 'department', label: 'Departamento', opt: true }, sel('contract_type', 'Tipo', CONTRACT_TYPES), { k: 'salary', label: 'Salário', type: 'money', opt: true, ph: '3.500,00' }, { k: 'hired_at', label: 'Admissão', type: 'date', opt: true }, sel('status', 'Situação', ['Ativo', 'Desligado']), { k: 'left_at', label: 'Data do desligamento', type: 'date', opt: true }].map(x => field(x, e ? (x.k === 'salary' ? moneyIn(e.salary) : e[x.k]) : undefined))}</div></fieldset><div id="pf"></div>`, {
+  const f = modal(e ? e.name : 'Cadastrar colaborador', html`<fieldset><legend>Vínculo</legend><div class="grid">${[{ k: 'role', label: 'Cargo', opt: true }, { k: 'department', label: 'Departamento', opt: true }, sel('contract_type', 'Tipo', CONTRACT_TYPES), { k: 'salary', label: 'Salário', type: 'money', opt: true, ph: '3.500,00' }, { k: 'hired_at', label: 'Admissão', type: 'date', opt: true }, { k: 'trial_days', label: 'Dias de experiência', type: 'number', min: 1, max: 90, opt: true, hint: e?.trial_extra ? `Mais ${e.trial_extra} de prorrogação` : 'Para avisar quando terminar' }, sel('status', 'Situação', ['Ativo', 'Desligado']), { k: 'left_at', label: 'Data do desligamento', type: 'date', opt: true }].map(x => field(x, e ? (x.k === 'salary' ? moneyIn(e.salary) : e[x.k]) : undefined))}</div></fieldset><div id="pf"></div>`, {
     onOk: async b => { await api(e ? 'PUT' : 'POST', '/employees' + (e ? '/' + e.id : ''), { ...b, data: b }); reload('Colaborador salvo'); } });
   const draw = d => { $('#pf', f).innerHTML = String(personFields(f.elements.contract_type.value, d, ['nome']).join('')); };
   draw(e?.data || {});
   f.elements.contract_type.onchange = () => draw({ ...e?.data, ...values(f) });
   const left = () => { $('[data-f=left_at]', f).hidden = f.elements.status.value !== 'Desligado'; }; left(); f.elements.status.onchange = left;
+  if (e) $('.df', f).insertAdjacentHTML('afterbegin', `<span class="left"><a class="btn" href="#/historico/${encodeURIComponent(e.name)}">${icon('historia')}Histórico</a></span>`);
 }
 function parseCSV(t) {
   t = t.replace(/^\ufeff/, ''); const l0 = t.split('\n', 1)[0], sep = [';', '\t', ','].sort((a, b) => l0.split(b).length - l0.split(a).length)[0];
@@ -234,10 +238,10 @@ function parseCSV(t) {
   }
   rows.at(-1).push(c); return rows.filter(r => r.some(v => v.trim()));
 }
-const COLS = { nome: 'nome', cpf: 'cpf', 'e-mail': 'email', email: 'email', telefone: 'telefone', celular: 'telefone', nascimento: 'nascimento', 'data de nascimento': 'nascimento', cargo: 'role', departamento: 'department', setor: 'department', vinculo: 'contract_type', salario: 'salary', admissao: 'hired_at', 'data de admissao': 'hired_at', situacao: 'status', desligamento: 'left_at' };
+const COLS = { nome: 'nome', cpf: 'cpf', 'e-mail': 'email', email: 'email', telefone: 'telefone', celular: 'telefone', nascimento: 'nascimento', 'data de nascimento': 'nascimento', cargo: 'role', departamento: 'department', setor: 'department', vinculo: 'contract_type', salario: 'salary', admissao: 'hired_at', 'data de admissao': 'hired_at', 'dias de experiencia': 'trial_days', situacao: 'status', desligamento: 'left_at' };
 const isoDate = s => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; };
 function importForm() {
-  modal('Importar planilha', html`<p>Salve sua planilha como CSV, com os títulos na primeira linha. Colunas aceitas: Nome, CPF, E-mail, Telefone, Nascimento, Cargo, Departamento, Vínculo, Salário e Admissão. Só o nome é obrigatório.</p><label class="f"><span>Arquivo CSV</span><input type="file" name="file" accept=".csv,.txt,text/csv"></label><div id="res"></div>`, { ok: 'Importar', onOk: async b => {
+  modal('Importar planilha', html`<p>Salve sua planilha como CSV, com os títulos na primeira linha. Colunas aceitas: Nome, CPF, E-mail, Telefone, Nascimento, Cargo, Departamento, Vínculo, Salário, Admissão e Dias de experiência. Só o nome é obrigatório.</p><label class="f"><span>Arquivo CSV</span><input type="file" name="file" accept=".csv,.txt,text/csv"></label><div id="res"></div>`, { ok: 'Importar', onOk: async b => {
     if (!b.file?.size) throw new Error('Escolha um arquivo');
     const buf = await b.file.arrayBuffer(); let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); }
     const [h, ...rows] = parseCSV(t), keys = (h || []).map(x => COLS[x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')]);
@@ -340,6 +344,92 @@ function agenda(emp) {
   const t = s => s.replace(/[\\;,]/g, c => '\\' + c).replace(/\n/g, ' '), c = s => s.replace(/-/g, ''), stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Gestao RH//PT-BR', ...emp.flatMap(e => { const d = nextAnnual(e.birth_date).date; return ['BEGIN:VEVENT', `UID:aniversario-${e.id}@gestao-rh`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${c(d)}`, `DTEND;VALUE=DATE:${c(addDays(d, 1))}`,
     e.birth_date.endsWith('02-29') ? 'RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1' : 'RRULE:FREQ=YEARLY', `SUMMARY:Aniversário: ${t(e.name)}`, 'TRANSP:TRANSPARENT', 'END:VEVENT']; }), 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/* ---------- férias, experiência ---------- */
+function prazos(emp, off) {
+  const V = emp.map(e => ({ e, ...vacationInfo(e, off) })).filter(x => x.state), por = s => V.filter(x => x.state === s).sort((a, b) => (a.limit || '').localeCompare(b.limit || ''));
+  // Experiência vencida há mais de 30 dias já virou prazo indeterminado e sai dos avisos.
+  return { V, exp: emp.map(e => ({ e, ...trialInfo(e) })).filter(x => x.end && x.days >= -30).sort((a, b) => a.days - b.days), late: por('late'), soon: por('soon'), unknown: por('unknown') };
+}
+const emDias = d => d === 0 ? 'hoje' : d === 1 ? 'amanhã' : d > 0 ? `em ${d} dias` : `há ${plural(-d, 'dia', 'dias')}`;
+const expTexto = x => x.days < 0 ? `Experiência terminou em ${fmtDate(x.end).slice(0, 5)}` : `Experiência termina ${emDias(x.days)}`;
+const venc = x => x.limit < today() ? `venceram em ${fmtDate(x.limit)}` : `passam do limite de ${fmtDate(x.limit)}`;
+const ferTexto = x => x.state === 'late' ? `Férias ${venc(x)}` : `Férias devem começar até ${fmtDate(x.lastStart)}`;
+const periodoTxt = (e, p) => { const a = +e.hired_at.slice(0, 4) + p; return `${a}/${a + 1}`; };
+function informarFerias(e, atual) {
+  const n = fullYears(e.hired_at);
+  modal(`Férias de ${e.name}`, html`<p>Admissão em ${fmtDate(e.hired_at)}. Até qual período as férias já foram tiradas ou pagas?</p><div class="grid">${field(sel('settled', 'Férias em dia até', [...Array.from({ length: n }, (_, i) => [n - i, `Período ${periodoTxt(e, n - i - 1)}${i ? '' : ' (tudo em dia)'}`]), [0, 'Nunca tirou férias']], { wide: true }), atual ?? n)}</div>`, { onOk: async b => { await api('PUT', `/employees/${e.id}/settled`, { settled: +b.settled }); reload('Férias informadas'); } });
+}
+function lancarFerias(x, off) {
+  const { e } = x, mine = off.filter(t => t.employee_id === e.id).sort((a, b) => b.start_date.localeCompare(a.start_date)), aberto = x.period != null;
+  const f = modal(`Férias de ${e.name}`, html`${aberto ? html`<p>Período ${periodoTxt(e, x.period)}: restam <strong>${plural(x.rest, 'dia', 'dias')}</strong>. As férias precisam terminar até ${fmtDate(x.limit)}.</p><div class="grid">${[{ k: 'start_date', label: 'Início', type: 'date' }, { k: 'days', label: 'Dias de férias', type: 'number', min: 5, max: 30, def: x.rest || '' }, { k: 'sold', label: 'Dias vendidos (abono)', type: 'number', min: 0, max: 10, opt: true }].map(k => field(k))}</div>
+    <label class="check"><input type="checkbox" name="closes"><span>Encerrar este período, mesmo com menos de 30 dias (por exemplo, por causa de faltas).</span></label><p class="mute">Podem ser divididas em até 3 partes: uma de pelo menos 14 dias e as outras de pelo menos 5. Avise a pessoa com 30 dias de antecedência.</p>` : html`<p>Nenhum período em aberto.${x.from ? ` O próximo completa em ${fmtDate(x.from)}.` : ''}</p>`}
+    ${mine.length ? html`<fieldset><legend>Já lançadas</legend><ul class="list">${mine.map(t => html`<li><div class="grow"><strong>${fmtDate(t.start_date)} a ${fmtDate(addDays(t.start_date, t.days - 1))}</strong><small>${plural(t.days, 'dia', 'dias')}${t.sold ? `, ${t.sold} vendidos` : ''}, período ${periodoTxt(e, t.period)}</small></div><button type="button" class="btn sm del" data-rm="${t.id}">${icon('lixo')}Excluir</button></li>`)}</ul></fieldset>` : ''}`, {
+    ok: 'Lançar férias', left: html`<button type="button" class="btn" id="aj">Corrigir períodos já tirados</button>`, onOk: aberto ? async b => { await api('POST', `/employees/${e.id}/time-off`, { ...b, period: x.period, closes: b.closes === 'on' }); reload('Férias lançadas'); } : null });
+  $('#aj', f).onclick = () => informarFerias(e, e.vac_settled);
+  $$('[data-rm]', f).forEach(b => b.onclick = () => confirmBox('Excluir férias', 'O lançamento sai da lista e os dias voltam a contar como pendentes.', 'Excluir férias', async () => { await api('DELETE', '/time-off/' + b.dataset.rm); reload('Férias excluídas'); }));
+}
+function prorrogar(x) {
+  const max = 90 - x.e.trial_days;
+  modal('Prorrogar experiência', html`<p>${x.e.name} está no primeiro período, de ${x.e.trial_days} dias. Só é possível prorrogar uma vez, até ${max} dias. Faça também o termo de prorrogação assinado.</p><div class="grid">${field({ k: 'days', label: 'Dias a mais', type: 'number', min: 1, max, def: Math.min(max, 45) })}</div>`, { ok: 'Prorrogar', onOk: async b => { await api('POST', `/employees/${x.e.id}/trial`, { action: 'extend', days: b.days }); reload('Experiência prorrogada'); } });
+}
+Object.assign(pages, {
+  async prazos() {
+    const [emp, off] = await Promise.all([api('GET', '/employees'), api('GET', '/time-off')]), P = prazos(emp, off), semData = emp.filter(e => e.status === 'Ativo' && !e.hired_at).length;
+    const ordem = { late: 0, soon: 1, unknown: 2, ok: 3, none: 4 }, tag = { late: ['bad', 'Fora do prazo'], soon: ['warn', 'Marcar'], unknown: ['', 'Sem informação'], ok: ['ok', 'No prazo'], none: ['ok', 'Em dia'] };
+    const l = P.V.sort((a, b) => ordem[a.state] - ordem[b.state] || (a.limit || a.from || '').localeCompare(b.limit || b.from || '') || a.e.name.localeCompare(b.e.name, 'pt-BR'));
+    return [html`<div class="top"><h1>Férias e prazos</h1></div>
+      <div class="kpis">${kpi('relogio', P.exp.length, 'em experiência')}${kpi('alerta', P.late.length, 'férias fora do prazo')}${kpi('calendario', P.soon.length, 'férias a marcar em 90 dias')}${kpi('pessoa', P.unknown.length, 'sem informação de férias')}</div>
+      ${semData ? html`<div class="note">${plural(semData, 'colaborador está', 'colaboradores estão')} sem data de admissão e não ${semData === 1 ? 'aparece' : 'aparecem'} aqui. <a href="#/colaboradores">Completar cadastro</a></div>` : ''}
+      <section class="card">${tit('relogio', 'Contrato de experiência')}${P.exp.length ? html`<ul class="list quebra">${P.exp.map((x, i) => html`<li>${nome(x.e.name, `${x.total} dias, ${x.days < 0 ? 'terminou' : 'termina'} em ${fmtDate(x.end)}`)}<span class="tag ${x.days < 0 ? 'bad' : x.days <= 15 ? 'warn' : ''}">${x.days < 0 ? 'Terminou ' + emDias(x.days) : emDias(x.days)[0].toUpperCase() + emDias(x.days).slice(1)}</span><div class="row">${x.canExtend ? html`<button class="btn sm" data-pr="${i}">${icon('mais')}Prorrogar</button>` : ''}<button class="btn sm" data-ef="${i}">${icon('ok')}Manter na equipe</button></div></li>`)}</ul>` : empty('Ninguém em experiência.')}</section>
+      <section class="card scroll">${tit('calendario', 'Férias')}${l.length ? html`<table><thead><tr><th>Pessoa</th><th>Situação</th><th>Período</th><th class="num">Dias a tirar</th><th>Começar até</th><th>Marcadas</th><th></th></tr></thead><tbody>${l.map((x, i) => html`<tr><td>${nome(x.e.name, x.e.role)}</td><td><span class="tag ${tag[x.state][0]}">${tag[x.state][1]}</span></td><td>${x.period != null ? periodoTxt(x.e, x.period) : x.from ? html`<span class="mute">Completa em ${fmtDate(x.from)}</span>` : ''}</td><td class="num">${x.period != null ? x.rest : ''}</td><td>${x.period != null ? (x.state === 'late' ? venc(x)[0].toUpperCase() + venc(x).slice(1) : fmtDate(x.lastStart)) : ''}</td><td>${x.next ? `${fmtDate(x.next.start_date)} (${x.next.days} dias)` : ''}</td><td><div class="row acoes"><button class="btn sm" data-fe="${i}">${icon('calendario')}${x.state === 'unknown' ? 'Informar' : x.period != null ? 'Lançar férias' : 'Ver'}</button></div></td></tr>`)}</tbody></table>` : empty('Cadastre colaboradores CLT com a data de admissão.')}</section>
+      <p class="mute">Férias que terminam depois do limite podem ser cobradas em dobro (CLT, art. 137). Afastamentos e faltas podem mudar as datas: confirme com o contador.</p>`, () => {
+      $$('[data-pr]').forEach(b => b.onclick = () => prorrogar(P.exp[b.dataset.pr]));
+      $$('[data-ef]').forEach(b => b.onclick = () => { const x = P.exp[b.dataset.ef]; confirmBox('Manter na equipe', `O aviso de experiência de ${x.e.name} será encerrado e o contrato segue por prazo indeterminado.`, 'Manter na equipe', async () => { await api('POST', `/employees/${x.e.id}/trial`, { action: 'close' }); reload('Experiência encerrada'); }); });
+      $$('[data-fe]').forEach(b => b.onclick = () => { const x = l[b.dataset.fe]; x.state === 'unknown' ? informarFerias(x.e) : lancarFerias(x, off); });
+    }];
+  },
+  historico: q => historico('/audit', 'Histórico', q),
+  auditoria: () => historico('/audit/all', 'Histórico geral'),
+});
+
+/* ---------- histórico de ações ---------- */
+const TIPOS = { employees: ['colaborador', 'Colaboradores', 'colaboradores'], admissions: ['contratação', 'Contratações', 'contratacoes'], vacancies: ['vaga', 'Vagas', 'vagas'], templates: ['modelo de contrato', 'Modelos de contrato', 'modelos'], announcements: ['comunicado', 'Comunicados', 'comunicados'], time_off: ['férias', 'Férias', 'calendario'], profiles: ['acesso', 'Usuários', 'chave'], companies: ['empresa', 'Dados da empresa', 'clientes'] };
+const CAMPOS = { salary: 'Salário', role: 'Cargo', department: 'Departamento', status: 'Situação', hired_at: 'Admissão', left_at: 'Desligamento', contract_type: 'Vínculo', trial_days: 'Dias de experiência', trial_extra: 'Prorrogação da experiência', trial_closed: 'Experiência encerrada', vac_settled: 'Períodos de férias já tirados', name: 'Nome', title: 'Título', quantity: 'Quantidade', priority: 'Prioridade', reason: 'Motivo', opened_at: 'Abertura', deadline: 'Prazo', razao: 'Razão social', active: 'Ativa', blocked: 'Bloqueado', expires_at: 'Validade do link', company_id: 'Empresa', start_date: 'Início', days: 'Dias', workload: 'Jornada', workplace: 'Local', body: 'Texto', contract: 'Contrato', signature: 'Assinatura', phone: 'Celular com DDD', birth_date: 'Data de nascimento', notes: 'Observações', endereco: 'Endereço', cidade: 'Cidade', representante: 'Quem assina', representante_cpf: 'CPF de quem assina', ...Object.fromEntries(['CLT', 'PJ'].flatMap(t => sectionsFor(t).flatMap(s => s.fields.map(f => [f.k, f.label])))) };
+CAMPOS.nome = 'Nome';
+const valor = (k, v) => v == null || v === '' ? 'vazio' : k === 'salary' ? money(v) : k === 'role' && NIVEL[v] ? NIVEL[v] : k === 'status' && ST[v] ? ST[v][0] : typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : k === 'expires_at' ? dateTime(v) : /^\d{4}-\d\d-\d\d$/.test(v) ? fmtDate(v) : String(v);
+function acao(r) {
+  const c = r.changes, t = TIPOS[r.entity]?.[0] || r.entity, st = c.status?.[1];
+  if (c.total) return `Incluiu ${c.total} registros em ${(TIPOS[r.entity]?.[1] || r.entity).toLowerCase()}`;
+  if (r.op === 'PASSWORD') return 'Trocou a senha';
+  if (r.op === 'DELETE') return `Excluiu ${t}`;
+  if (r.op === 'INSERT') return { employees: 'Cadastrou colaborador', admissions: 'Iniciou contratação', vacancies: 'Abriu vaga', announcements: 'Enviou comunicado', profiles: 'Criou acesso', time_off: 'Lançou férias', companies: 'Cadastrou empresa' }[r.entity] || `Criou ${t}`;
+  if (r.entity === 'admissions' && st) return { aguardando_assinatura: 'Preencheu os dados', assinado: 'Assinou o contrato', efetivado: 'Efetivou a contratação', cancelado: 'Cancelou a contratação', aguardando_dados: 'Reabriu a contratação' }[st];
+  if (r.entity === 'admissions' && c.expires_at) return 'Gerou novo link';
+  if (c.blocked) return c.blocked[1] ? 'Bloqueou o acesso' : 'Liberou o acesso';
+  if (c.active) return c.active[1] ? 'Reativou a empresa' : 'Suspendeu a empresa';
+  if (st === 'Desligado') return 'Registrou desligamento';
+  if (c.trial_extra) return 'Prorrogou a experiência'; if (c.trial_closed) return 'Encerrou a experiência'; if (c.vac_settled) return 'Informou férias já tiradas';
+  return `Alterou ${t}`;
+}
+function detalhes(r) {
+  if (r.changes.total) return '';
+  const vis = Object.entries(r.changes).filter(([, v]) => v), oc = [...new Set(Object.entries(r.changes).filter(([k, v]) => !v && !(r.entity === 'admissions' && r.changes.status)).map(([k]) => CAMPOS[k] || k))].filter(l => !vis.some(([k]) => CAMPOS[k] === l));
+  return html`${vis.map(([k, [a, b]]) => html`<small>${CAMPOS[k] || k}: ${r.op === 'UPDATE' ? html`de ${valor(k, a)} para <b>${valor(k, b)}</b>` : valor(k, b ?? a)}</small>`)}${oc.length ? html`<small>Também mudou: ${oc.join(', ')}</small>` : ''}`;
+}
+async function historico(url, titulo, q = '') {
+  let l = [], mais = false, my = 0, tipo = ''; try { q = decodeURIComponent(q); } catch { q = ''; }
+  const geral = url.endsWith('all'), nomeEmp = id => me.companies.find(c => c.id === id)?.razao || '';
+  const buscar = async novo => { const n = ++my, r = await api('GET', `${url}?tipo=${tipo}&busca=${encodeURIComponent(q)}${novo ? '' : '&antes=' + l.at(-1).id}`); if (n !== my) return false; l = novo ? r.rows : [...l, ...r.rows]; mais = r.more; return true; };
+  await buscar(true);
+  return [html`<div class="top"><h1>${titulo}</h1></div><div class="filters"><input id="q" type="search" value="${q}" placeholder="Buscar por pessoa, vaga ou quem fez" aria-label="Buscar no histórico"><select id="ft" aria-label="Tipo"><option value="">Tudo</option>${Object.entries(TIPOS).map(([k, v]) => html`<option value="${k}">${v[1]}</option>`)}</select></div><section class="card" id="out"></section><p class="mute">O histórico não pode ser alterado nem apagado pelo sistema. Consultas e planilhas baixadas não são registradas.</p>`, () => {
+    const draw = () => { let dia = '';
+      $('#out').innerHTML = String(l.length ? html`<ul class="linha">${l.map(r => { const d = dateTime(r.at), [data, hora] = d.split(', '), h = data !== dia; dia = data; return html`${h ? html`<li class="mes">${data}</li>` : ''}<li><span class="ki">${icon(TIPOS[r.entity]?.[2] || 'editar')}</span><span class="grow"><strong>${acao(r)}${r.target ? `: ${r.target}` : ''}</strong>${detalhes(r)}<small>${r.user_name}${geral && r.company_id ? `, em ${nomeEmp(r.company_id)}` : ''}</small></span><time datetime="${r.at}">${hora}</time></li>`; })}</ul>${mais ? html`<button class="btn sm" id="mais">Ver mais</button>` : ''}` : empty(q || tipo ? 'Nada encontrado com esse filtro.' : 'Nenhuma ação registrada ainda.'));
+      if ($('#mais')) $('#mais').onclick = () => go(false); };
+    const go = novo => buscar(novo).then(ok => { if (ok && $('#out')) draw(); }).catch(e => toast(e.message));
+    let tm; $('#q').oninput = () => { clearTimeout(tm); tm = setTimeout(() => { q = $('#q')?.value ?? ''; go(true); }, 300); }; $('#ft').onchange = () => { tipo = $('#ft').value; go(true); }; draw();
+  }];
 }
 
 /* ---------- usuários e senhas ---------- */
@@ -450,19 +540,19 @@ async function route() {
   const my = ++view, [name = '', ...args] = location.hash.replace(/^#\/?/, '').split('/');
   if (!me.user) { const m = motivo; motivo = ''; return auth(m); }
   if (me.mustChange) return primeiraSenha();
-  const func = me.user.role === 'funcionario', menu = func ? NAV_F : NAV, master = ['clientes', 'usuarios'];
+  const func = me.user.role === 'funcionario', menu = func ? NAV_F : NAV, master = ['clientes', 'usuarios', 'auditoria'];
   let page = menu.some(n => n[0] === name) || (me.admin && master.includes(name)) ? name : menu[0][0];
-  if (me.admin && !me.companyId && page !== 'usuarios') page = 'clientes';
+  if (me.admin && !me.companyId && !['usuarios', 'auditoria'].includes(page)) page = 'clientes';
   const wait = setTimeout(() => document.body.classList.add('loading'), 150);
   try {
     const r = await pages[page](...args); if (my !== view) return;
     const [body, after] = Array.isArray(r) ? r : [r];
-    document.title = `${menu.find(n => n[0] === page)?.[1] || (page === 'usuarios' ? 'Usuários' : 'Empresas clientes')} - Gestão de RH`;
+    document.title = `${menu.find(n => n[0] === page)?.[1] || ({ usuarios: 'Usuários', auditoria: 'Histórico geral' }[page] || 'Empresas clientes')} - Gestão de RH`;
     const same = app.dataset.at === location.hash; app.dataset.at = location.hash;
     const nav = me.admin && !me.companyId ? [] : menu, groups = [...new Set(nav.map(n => n[2]))];
     document.body.classList.remove('navopen');
     app.innerHTML = String(html`<a class="skip" href="#conteudo" id="skip">Ir para o conteúdo</a><div class="shell"><div class="mob"><button id="mb" aria-label="Abrir menu" aria-expanded="false" aria-controls="side">${icon('menu')}</button><span>${me.company.razao || 'Gestão de RH'}</span></div><div class="veil" id="veil"></div>
-      <aside class="side" id="side"><button class="shut" id="mx" aria-label="Fechar menu">${icon('fechar')}</button>${me.admin ? html`<div class="admin">${navLink('clientes', 'Empresas clientes', page)}${navLink('usuarios', 'Usuários', page, 'chave')}${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}
+      <aside class="side" id="side"><button class="shut" id="mx" aria-label="Fechar menu">${icon('fechar')}</button>${me.admin ? html`<div class="admin">${navLink('clientes', 'Empresas clientes', page)}${navLink('usuarios', 'Usuários', page, 'chave')}${navLink('auditoria', 'Histórico geral', page, 'historia')}${me.companyId ? html`<label>Empresa aberta<select id="sw">${me.companies.map(c => html`<option value="${c.id}" ${c.id === me.companyId ? raw('selected') : ''}>${c.razao}</option>`)}</select></label>` : ''}</div>` : html`<div class="brand">${me.company.razao || 'Gestão de RH'}</div>`}
       ${groups.map(g => html`${g ? html`<div class="sec">${g}</div>` : ''}<nav aria-label="${g || 'Principal'}">${nav.filter(n => n[2] === g).map(([k, l, , ic]) => navLink(k, l, page, ic))}</nav>`)}<div class="who"><span class="grow">${me.user.name}</span><button id="out-btn">${icon('sair')}Sair</button></div></aside><main class="page" id="conteudo">${body}</main></div>`);
     const abre = on => { document.body.classList.toggle('navopen', on); $('#mb').setAttribute('aria-expanded', on); $(on ? '#mx' : '#mb').focus(); };
     $('#mb').onclick = () => abre(true); $('#mx').onclick = $('#veil').onclick = () => abre(false); $('#side').onkeydown = e => { if (e.key === 'Escape' && document.body.classList.contains('navopen')) abre(false); };

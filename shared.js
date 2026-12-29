@@ -74,6 +74,36 @@ export function nextAnnual(date, ref = today()) {
   return { date: next, days: daysBetween(ref, next), years: +next.slice(0, 4) - +date.slice(0, 4) };
 }
 
+/* ---------- prazos trabalhistas ---------- */
+export const addYears = (s, n) => { const y = +s.slice(0, 4) + n; return s.slice(5) === '02-29' && !leap(y) ? `${y}-02-28` : `${y}${s.slice(4)}`; };
+/** Contrato de experiência: até 90 dias somando a única prorrogação (CLT, arts. 445 e 451). */
+export function trialInfo(e, ref = today()) {
+  if (!e.trial_days || !e.hired_at || e.status !== 'Ativo' || e.trial_closed) return null;
+  const total = e.trial_days + (e.trial_extra || 0), end = addDays(e.hired_at, total - 1);
+  return { end, days: daysBetween(ref, end), total, canExtend: !e.trial_extra && total < 90 && end >= ref };
+}
+export const hasVacation = e => ['CLT', 'Aprendiz'].includes(e.contract_type);
+/** Quantos anos completos de casa (períodos aquisitivos fechados). */
+export const fullYears = (hired, ref = today()) => { let n = 0; while (n < 80 && addYears(hired, n + 1) <= ref) n++; return n; };
+/**
+ * Férias (CLT, arts. 129 a 137): 30 dias por ano de casa, a tirar nos 12 meses seguintes.
+ * Olha o período mais antigo em aberto. `limit` é o último dia para as férias TERMINAREM.
+ */
+export function vacationInfo(e, taken, ref = today()) {
+  if (e.status !== 'Ativo' || !hasVacation(e) || !e.hired_at || e.hired_at > ref) return null;
+  const full = fullYears(e.hired_at, ref), mine = taken.filter(t => t.employee_id === e.id);
+  const next = mine.filter(t => addDays(t.start_date, t.days - 1) >= ref).sort((a, b) => a.start_date.localeCompare(b.start_date))[0] || null;
+  if (e.vac_settled == null) return full ? { state: 'unknown', full, next } : { state: 'none', full, next, from: addYears(e.hired_at, 1) };
+  for (let p = e.vac_settled; p < full; p++) {
+    const t = mine.filter(x => x.period === p), rest = t.some(x => x.closes) ? 0 : 30 - t.reduce((s, x) => s + x.days + x.sold, 0), limit = addDays(addYears(e.hired_at, p + 2), -1);
+    const late = t.some(x => addDays(x.start_date, x.days - 1) >= ref && addDays(x.start_date, x.days - 1) > limit);
+    if (rest <= 0 && !late) continue;
+    const lastStart = addDays(limit, 1 - Math.max(rest, 0)), days = daysBetween(ref, lastStart);
+    return { state: late || days < 0 ? 'late' : days <= 90 ? 'soon' : 'ok', full, next, period: p, rest: Math.max(rest, 0), limit, lastStart, days, from: addYears(e.hired_at, p), to: addDays(addYears(e.hired_at, p + 1), -1) };
+  }
+  return { state: 'none', full, next, from: addYears(e.hired_at, Math.max(full, e.vac_settled) + 1) };
+}
+
 /* ---------- documentos, dinheiro ---------- */
 export const digits = s => String(s ?? '').replace(/\D/g, '');
 export function validCPF(v) {
